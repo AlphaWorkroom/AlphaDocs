@@ -12,6 +12,15 @@ use std::{
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
 
+/// Standard interchange representations of the selected blocks only.
+pub(crate) fn clipboard_formats(blocks: &[Block]) -> Result<(String, String), String> {
+    let mut doc = Document::new("Clipboard selection");
+    doc.blocks = blocks.to_vec();
+    let html = web::clipboard(blocks)?;
+    let rtf = String::from_utf8(rtf::encode(&doc)?).map_err(|e| e.to_string())?;
+    Ok((html, rtf))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Native,

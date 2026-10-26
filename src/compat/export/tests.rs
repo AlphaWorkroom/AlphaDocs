@@ -1,5 +1,68 @@
 use super::*;
 use std::io::Read;
+#[test]
+fn clipboard_interchange_preserves_headings_lists_styles_and_selected_scope() {
+    let mut doc = Document::new("Selection");
+    let mut h1 = Paragraph::from_text("Chapter one");
+    h1.set_heading(1);
+    let mut h2 = Paragraph::from_text("A subsection");
+    h2.set_heading(2);
+    let mut bullet = Paragraph::from_text("Bullet café");
+    bullet.list = ListKind::Bullet;
+    bullet.chars[0].style.bold = true;
+    bullet.chars[1].style.color = [80, 20, 180];
+    let mut numbered = Paragraph::from_text("Numbered item");
+    numbered.list = ListKind::Number;
+    doc.blocks = vec![
+        Block::Paragraph(h1),
+        Block::Paragraph(h2),
+        Block::Paragraph(bullet),
+        Block::Paragraph(numbered),
+    ];
+    let mut editor = crate::engine::Editor::new(doc);
+    editor.select_all();
+    let original = editor.doc.clone();
+    let fragment = editor.copy_fragment();
+    let (html, rtf) = clipboard_formats(&fragment.blocks).unwrap();
+    assert!(html.contains("<h1 ") && html.contains("<h2 "));
+    assert!(html.contains("<ul>") && html.contains("<ol>") && html.contains("<li>"));
+    assert!(html.contains("font-weight:bold") && html.contains("#5014b4"));
+    assert!(rtf.contains("\\s1") && rtf.contains("\\s2"));
+    assert!(rtf.contains("\\ls1") && rtf.contains("\\ls2"));
+    let imported = crate::clipboard::parse_html(&html, &TextStyle::default(), 450.0, None).unwrap();
+    let paragraphs: Vec<_> = imported
+        .content
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            if let Block::Paragraph(p) = b {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(paragraphs[0].heading, 1);
+    assert_eq!(paragraphs[1].heading, 2);
+    assert_eq!(paragraphs[2].list, ListKind::Bullet);
+    assert_eq!(paragraphs[3].list, ListKind::Number);
+    assert!(paragraphs[2].chars[0].style.bold);
+    assert_eq!(editor.doc, original);
+    editor.place(Position::default(), false);
+    editor.move_horizontal(true, true, false);
+    let (html, _) = clipboard_formats(&editor.copy_fragment().blocks).unwrap();
+    assert!(!html.contains("subsection") && !html.contains("Bullet"));
+}
+
+#[test]
+fn clipboard_interchange_embeds_pictures_and_keeps_table_cells() {
+    let doc = fixture();
+    let (html, rtf) = clipboard_formats(doc.tab_blocks(0)).unwrap();
+    assert!(html.contains("src=\"data:image/png;base64,"));
+    assert!(!html.contains("src=\"images/"));
+    assert!(html.contains("<table>") && html.contains("Cell | one"));
+    assert!(rtf.contains("\\trowd") && rtf.contains("\\pict"));
+}
 fn fixture() -> Document {
     let mut doc = Document::new("Formats & café");
     let mut heading = Paragraph::from_text("First chapter 😀");

@@ -185,10 +185,16 @@ pub fn write(content: &ClipboardContent) -> Result<(), String> {
     if bytes.len() > MAX_BYTES {
         return Err("Clipboard fragment exceeds 32 MiB".into());
     }
+    let (html, rtf) = crate::compat::export::clipboard_formats(&content.blocks)?;
+    if html.len() > MAX_BYTES || rtf.len() > MAX_BYTES {
+        return Err("Rich clipboard fragment exceeds 32 MiB".into());
+    }
     ClipboardContext::new()
         .map_err(|e| e.to_string())?
         .set(vec![
             clipboard_rs::ClipboardContent::Text(content.text.clone()),
+            clipboard_rs::ClipboardContent::Html(html),
+            clipboard_rs::ClipboardContent::Rtf(rtf),
             clipboard_rs::ClipboardContent::Other(NATIVE_FORMAT.into(), bytes),
         ])
         .map_err(|e| e.to_string())

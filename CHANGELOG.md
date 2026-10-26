@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.13
+
+- Added standard HTML and RTF clipboard representations for copying formatted selections to external editors, including semantic headings and lists, tables and self-contained images.
+- Windows selects Direct3D 12 instead of OpenGL to avoid Intel OpenGL driver startup crashes. Other platforms retain their existing rendering backend.
+
 ## 0.1.12
 
 - Offline speech setup allows five minutes for complete model/runtime transfers instead of aborting after 20 seconds of total download time. Pinned sizes and hashes remain enforced.

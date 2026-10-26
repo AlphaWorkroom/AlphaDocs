@@ -239,6 +239,24 @@ pub(super) fn archive(doc: &Document) -> Result<Vec<u8>, String> {
     entries.extend(web.assets);
     zip(entries, None)
 }
+
+pub(super) fn clipboard(blocks: &[Block]) -> Result<String, String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut web = Web {
+        assets: vec![],
+        image: 0,
+    };
+    let mut body = web.blocks(blocks, 0)?;
+    // Clipboard HTML has no sibling asset directory. Keep pictures self-contained.
+    for (name, bytes) in web.assets {
+        body = body.replace(
+            &format!("src=\"{name}\""),
+            &format!("src=\"data:image/png;base64,{}\"", STANDARD.encode(bytes)),
+        );
+    }
+    // The native clipboard adapter supplies CF_HTML byte offsets and wrappers.
+    Ok(body)
+}
 pub(super) fn epub(doc: &Document) -> Result<Vec<u8>, String> {
     let mut web = Web {
         assets: vec![],

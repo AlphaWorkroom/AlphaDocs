@@ -39,6 +39,10 @@ fn main() -> eframe::Result {
     let viewport = viewport.with_decorations(false);
     let options = eframe::NativeOptions {
         viewport,
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(windows)]
+        wgpu_options: windows_graphics(),
         ..Default::default()
     };
     eframe::run_native(
@@ -46,6 +50,42 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(alphadocs::ui::app::AlphaDocs::new(cc)))),
     )
+}
+
+#[cfg(windows)]
+fn windows_graphics() -> eframe::WgpuConfiguration {
+    let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    // Avoid the Intel OpenGL ICD startup crash; use native Direct3D on Windows.
+    setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    eframe::WgpuConfiguration {
+        wgpu_setup: setup.into(),
+        ..Default::default()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod graphics_tests {
+    #[test]
+    #[ignore = "Requires a local Direct3D adapter; creates no windows"]
+    fn windows_direct3d_initializes_native_egui_pipeline() {
+        pollster::block_on(async {
+            let config = super::windows_graphics();
+            let instance = config.wgpu_setup.new_instance().await;
+            let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+            let info = adapter.get_info();
+            assert_eq!(info.backend, eframe::wgpu::Backend::Dx12);
+            let (device, _) = adapter.request_device(&Default::default()).await.unwrap();
+            let _renderer = eframe::egui_wgpu::Renderer::new(
+                &device,
+                eframe::wgpu::TextureFormat::Bgra8Unorm,
+                Default::default(),
+            );
+            println!(
+                "Direct3D adapter and native egui pipeline ready: {}",
+                info.name
+            );
+        });
+    }
 }
 
 fn app_icon() -> eframe::egui::IconData {
