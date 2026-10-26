@@ -339,6 +339,8 @@ pub fn install(ctx: &Context) {
 /// accidentally believe another context already installed a face.
 pub fn prepare(ctx: &Context, doc: &Document, typing: &TextStyle) -> bool {
     let id = eframe::egui::Id::new("alphadocs-font-definitions");
+    let pending_id = eframe::egui::Id::new("alphadocs-font-activation-pass");
+    let current_pass = ctx.cumulative_pass_nr();
     let mut definitions = ctx
         .data_mut(|d| d.get_temp::<FontDefinitions>(id))
         .unwrap_or_else(definitions);
@@ -393,14 +395,65 @@ pub fn prepare(ctx: &Context, doc: &Document, typing: &TextStyle) -> bool {
     }
     if changed {
         ctx.set_fonts(definitions.clone());
+        ctx.data_mut(|d| d.insert_temp(pending_id, current_pass));
     }
     ctx.data_mut(|d| d.insert_temp(id, definitions));
+    // set_fonts takes effect at the next pass. A second preview in this pass
+    // sees the requested definitions too, but must not measure with them yet.
     changed
+        || ctx.data_mut(|d| {
+            d.get_temp::<u64>(pending_id)
+                .is_some_and(|pass| pass == current_pass)
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_preview_requests_wait_for_actual_font_activation() {
+        let ctx = Context::default();
+        install(&ctx);
+        let base = definitions();
+        let style = families().iter().find_map(|font| {
+            let style = TextStyle {
+                font: font.clone(),
+                bold: true,
+                italic: true,
+                ..Default::default()
+            };
+            (!base.font_data.contains_key(&key(&style))).then_some(style)
+        });
+        let Some(style) = style else {
+            return;
+        };
+        let mut doc = Document::new("Repeated startup previews");
+        let crate::model::Block::Paragraph(p) = &mut doc.blocks[0] else {
+            unreachable!()
+        };
+        p.style = style.clone();
+        let mut requests = 0;
+        let mut measured = 0;
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(Default::default(), |_| {
+                for _ in 0..2 {
+                    if prepare(&ctx, &doc, &style) {
+                        requests += 1;
+                        ctx.request_repaint();
+                    } else {
+                        crate::layout::Layout::measure(&ctx, &doc);
+                        measured += 1;
+                    }
+                }
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(
+            requests, 2,
+            "Both previews must defer in the registration pass"
+        );
+        assert!(measured >= 2);
+    }
     #[test]
     fn bundled_symbol_fallback_covers_boxes_and_arrows_for_screen_and_pdf() {
         for bold in [false, true] {

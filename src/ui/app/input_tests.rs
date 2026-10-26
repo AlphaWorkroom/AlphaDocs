@@ -1,5 +1,50 @@
 use super::*;
 #[test]
+fn startup_homepage_with_repeated_system_font_previews_does_not_panic() {
+    let (ctx, mut app) = editor();
+    app.home = true;
+    app.prefs.autosave = false;
+    app.prefs.check_updates = false;
+    let family = fonts::families()
+        .iter()
+        .find(|family| {
+            let style = TextStyle {
+                font: (*family).clone(),
+                bold: true,
+                italic: true,
+                ..Default::default()
+            };
+            fonts::key(&style).starts_with("System-")
+        })
+        .cloned()
+        .unwrap_or_else(|| "Noto Serif".into());
+    app.recents = (0..6)
+        .map(|i| {
+            let mut doc = Document::new(&format!("Startup preview {i}"));
+            let Block::Paragraph(p) = &mut doc.blocks[0] else {
+                unreachable!()
+            };
+            p.style.font = family.clone();
+            p.style.bold = true;
+            p.style.italic = true;
+            p.chars = Paragraph::from_text("A real document preview").chars;
+            for c in &mut p.chars {
+                c.style = p.style.clone();
+            }
+            Recent {
+                path: PathBuf::from(format!("startup-{i}.adocs")),
+                doc,
+                modified: i,
+            }
+        })
+        .collect();
+    for _ in 0..4 {
+        image_frame(&ctx, &mut app, vec![]);
+    }
+    assert!(app.home);
+    assert_eq!(app.recents.len(), 6);
+}
+#[test]
 fn diagram_paste_and_arrow_repair_are_one_undoable_ui_action() {
     let (ctx, mut app) = editor();
     app.session.editor.insert("Original text");

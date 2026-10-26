@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14
+
+- Fixed recent-document previews measuring a system font before it becomes active, which could close the app during startup. Repeated font requests within one rendering pass now defer until activation.
+
 ## 0.1.13
 
 - Added standard HTML and RTF clipboard representations for copying formatted selections to external editors, including semantic headings and lists, tables and self-contained images.
