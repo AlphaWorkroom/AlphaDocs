@@ -1,5 +1,35 @@
 use super::*;
 #[test]
+#[ignore = "Bounded 25-document memory stress probe; run separately"]
+fn twenty_five_document_switching_memory_probe() {
+    let (ctx, mut app) = editor();
+    app.prefs.autosave = false;
+    app.prefs.check_updates = false;
+    app.prefs.spelling_suggestions = false;
+    app.prefs.grammar_suggestions = false;
+    let line = "The quick brown fox reads a book by the window. ".repeat(10);
+    for i in 0..25 {
+        let mut doc = Document::new(&format!("Memory probe {i}"));
+        doc.blocks = (0..100)
+            .map(|j| Block::Paragraph(Paragraph::from_text(&format!("{i} {j} {line}"))))
+            .collect();
+        let mut session = DocumentSession::new(doc, None);
+        session.saved_library_revision = 0;
+        app.tabs.open(&mut app.session, session);
+    }
+    println!("MEMORY_PHASE loaded 25 documents");
+    for cycle in 0..4 {
+        for i in 0..25 {
+            app.tabs.switch(&mut app.session, i);
+            app.reset_document_view();
+            image_frame(&ctx, &mut app, vec![]);
+            image_frame(&ctx, &mut app, vec![]);
+        }
+        println!("MEMORY_PHASE switched cycle {cycle}");
+        assert_eq!(app.tabs.tabs.len(), 25);
+    }
+}
+#[test]
 fn startup_homepage_with_repeated_system_font_previews_does_not_panic() {
     let (ctx, mut app) = editor();
     app.home = true;
@@ -29,7 +59,7 @@ fn startup_homepage_with_repeated_system_font_previews_does_not_panic() {
             p.style.italic = true;
             p.chars = Paragraph::from_text("A real document preview").chars;
             for c in &mut p.chars {
-                c.style = p.style.clone();
+                c.style = p.style.clone().into();
             }
             Recent {
                 path: PathBuf::from(format!("startup-{i}.adocs")),

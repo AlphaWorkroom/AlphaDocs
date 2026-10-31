@@ -136,6 +136,10 @@ impl TabStore {
                 self.active = None;
                 if !self.tabs.is_empty() {
                     self.switch(current, index.min(self.tabs.len() - 1));
+                } else {
+                    // The library save succeeded. Do not retain the closed
+                    // document and its undo history in the homepage session.
+                    *current = DocumentSession::new(Document::new("Untitled document"), None);
                 }
             }
             Some(active) if active > index => self.active = Some(active - 1),
@@ -207,6 +211,23 @@ pub struct SessionEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closing_last_saved_tab_releases_document_and_history() {
+        let mut store = TabStore::default();
+        let mut current = DocumentSession::new(Document::new("Placeholder"), None);
+        store.open(
+            &mut current,
+            DocumentSession::new(Document::new("Closed document"), None),
+        );
+        current.editor.insert("Retained only while open");
+        let closed_id = current.editor.doc.id.clone();
+        current.saved_library_revision = current.editor.revision;
+        store.close(&mut current, 0).unwrap();
+        assert!(store.tabs.is_empty() && store.active.is_none());
+        assert_ne!(current.editor.doc.id, closed_id);
+        assert!(current.editor.doc.text().is_empty());
+        assert!(!current.editor.can_undo());
+    }
     #[test]
     fn manifest_retains_selections_in_each_content_tab() {
         let mut store = TabStore::default();

@@ -225,7 +225,7 @@ pub fn compare(before: &Document, after: &Document, author: &str) -> Result<Docu
         p.style.color = color;
         p.style.strike = strike;
         for c in &mut p.chars {
-            c.style = p.style.clone();
+            c.style = p.style.clone().into();
         }
         doc.blocks.push(Block::Paragraph(p));
     }
@@ -681,7 +681,7 @@ fn apply_translation(
             .chars()
             .map(|ch| StyledChar {
                 ch,
-                style: style.clone(),
+                style: style.clone().into(),
             })
             .collect(),
     );

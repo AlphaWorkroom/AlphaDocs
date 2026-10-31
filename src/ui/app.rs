@@ -500,6 +500,8 @@ impl AlphaDocs {
     }
     fn reset_document_view(&mut self) {
         self.proof_state = None;
+        self.measurement_cache.invalidate();
+        self.content_cache = DocumentContentCache::default();
         self.view_tab_id = self.session.editor.doc.tabs[self.session.editor.doc.active_tab]
             .id
             .clone();

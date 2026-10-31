@@ -114,7 +114,71 @@ impl Default for TextStyle {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct StyledChar {
     pub ch: char,
-    pub style: TextStyle,
+    pub style: SharedTextStyle,
+}
+
+/// Repeated character formatting shares immutable storage. Editing one style
+/// detaches it, leaving other characters and undo snapshots unchanged.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SharedTextStyle(std::sync::Arc<TextStyle>);
+impl From<TextStyle> for SharedTextStyle {
+    fn from(style: TextStyle) -> Self {
+        // One weak entry per importing/editing thread: repeated runs share
+        // storage without a global interner retaining every historical style.
+        thread_local! {
+            static LAST: std::cell::RefCell<std::sync::Weak<TextStyle>> = const {
+                std::cell::RefCell::new(std::sync::Weak::new())
+            };
+        }
+        LAST.with(|last| {
+            let mut last = last.borrow_mut();
+            if let Some(shared) = last.upgrade()
+                && *shared == style
+            {
+                return Self(shared);
+            }
+            let shared = std::sync::Arc::new(style);
+            *last = std::sync::Arc::downgrade(&shared);
+            Self(shared)
+        })
+    }
+}
+impl Default for SharedTextStyle {
+    fn default() -> Self {
+        TextStyle::default().into()
+    }
+}
+impl SharedTextStyle {
+    pub(crate) fn shares_storage(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl std::ops::Deref for SharedTextStyle {
+    type Target = TextStyle;
+    fn deref(&self) -> &TextStyle {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for SharedTextStyle {
+    fn deref_mut(&mut self) -> &mut TextStyle {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+impl PartialEq for SharedTextStyle {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+impl PartialEq<TextStyle> for SharedTextStyle {
+    fn eq(&self, other: &TextStyle) -> bool {
+        self.0.as_ref() == other
+    }
+}
+impl PartialEq<SharedTextStyle> for TextStyle {
+    fn eq(&self, other: &SharedTextStyle) -> bool {
+        self == other.0.as_ref()
+    }
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub enum Alignment {
@@ -180,6 +244,23 @@ impl Default for Paragraph {
     }
 }
 impl Paragraph {
+    pub(crate) fn share_styles(&mut self) {
+        if !self.chars.windows(2).any(|pair| {
+            pair[0].style == pair[1].style && !pair[0].style.shares_storage(&pair[1].style)
+        }) {
+            return;
+        }
+        let mut previous: Option<SharedTextStyle> = None;
+        for ch in &mut self.chars {
+            if let Some(style) = &previous
+                && *style == ch.style
+            {
+                ch.style = style.clone();
+            } else {
+                previous = Some(ch.style.clone());
+            }
+        }
+    }
     pub fn snap(&self, offset: usize) -> usize {
         let offset = offset.min(self.chars.len());
         let mut previous = 0;
@@ -208,7 +289,7 @@ impl Paragraph {
             .chars()
             .map(|ch| StyledChar {
                 ch,
-                style: p.style.clone(),
+                style: p.style.clone().into(),
             })
             .collect();
         p
@@ -232,6 +313,7 @@ impl Paragraph {
             c.style.size = size;
             c.style.bold = self.style.bold;
         }
+        self.share_styles();
     }
     pub fn boundary(&self, index: usize, forward: bool) -> usize {
         let text = self.text();
@@ -832,7 +914,7 @@ impl Document {
             {
                 return Err("Invalid paragraph measurements".into());
             }
-            for s in std::iter::once(&p.style).chain(p.chars.iter().map(|c| &c.style)) {
+            for s in std::iter::once(&p.style).chain(p.chars.iter().map(|c| &*c.style)) {
                 if !s.size.is_finite() || !(1.0..=400.0).contains(&s.size) {
                     return Err("Invalid font size".into());
                 }

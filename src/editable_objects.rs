@@ -62,7 +62,7 @@ fn drawing_fonts(text: &Paragraph) -> BTreeMap<String, std::sync::Arc<eframe::eg
         let style = text
             .chars
             .get(offset)
-            .map(|c| &c.style)
+            .map(|c| &*c.style)
             .unwrap_or(&text.style);
         let key = drawing_key(style, grapheme);
         result.entry(key.clone()).or_insert_with(|| {
@@ -339,7 +339,7 @@ fn drawing_svg(
             let style = text
                 .chars
                 .get(offset + local)
-                .map(|c| &c.style)
+                .map(|c| &*c.style)
                 .unwrap_or(&text.style);
             let x = inset_x + shift + glyph.pos.x;
             let y = inset_y + row.pos.y + glyph.pos.y;

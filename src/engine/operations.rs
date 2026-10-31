@@ -561,7 +561,7 @@ impl Editor {
                         if has_content {
                             chars.push(StyledChar {
                                 ch: '\n',
-                                style: self.typing.clone(),
+                                style: self.typing.clone().into(),
                             });
                         }
                         chars.extend(paragraph.chars.iter().cloned());
@@ -572,14 +572,14 @@ impl Editor {
                             if has_content || row_index > 0 {
                                 chars.push(StyledChar {
                                     ch: '\n',
-                                    style: self.typing.clone(),
+                                    style: self.typing.clone().into(),
                                 });
                             }
                             for (cell_index, cell) in row.iter().enumerate() {
                                 if cell_index > 0 {
                                     chars.push(StyledChar {
                                         ch: '\t',
-                                        style: self.typing.clone(),
+                                        style: self.typing.clone().into(),
                                     });
                                 }
                                 chars.extend(cell.chars.iter().cloned());
@@ -610,7 +610,7 @@ impl Editor {
                     if !text.is_empty() {
                         text.push(StyledChar {
                             ch: '\n',
-                            style: self.typing.clone(),
+                            style: self.typing.clone().into(),
                         });
                     }
                     text.extend(p.chars.clone());
@@ -710,7 +710,10 @@ impl Editor {
     }
     pub fn soft_break(&mut self) {
         let style = self.typing.clone();
-        self.insert_rich(vec![vec![StyledChar { ch: '\n', style }]]);
+        self.insert_rich(vec![vec![StyledChar {
+            ch: '\n',
+            style: style.into(),
+        }]]);
     }
     pub fn delete_word(&mut self, back: bool) {
         if self.selected() {

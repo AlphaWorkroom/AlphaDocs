@@ -95,7 +95,7 @@ impl Editor {
                     .chars()
                     .map(|ch| StyledChar {
                         ch,
-                        style: style.clone(),
+                        style: style.clone().into(),
                     })
                     .collect(),
             );

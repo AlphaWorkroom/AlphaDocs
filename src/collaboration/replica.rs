@@ -762,7 +762,7 @@ fn styled(value: &Value) -> Result<Vec<StyledChar>, String> {
         }
         chars.extend(text.chars().map(|ch| StyledChar {
             ch,
-            style: style.clone(),
+            style: style.clone().into(),
         }));
     }
     Ok(chars)

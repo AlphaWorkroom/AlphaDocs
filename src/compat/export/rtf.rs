@@ -224,7 +224,7 @@ pub(super) fn encode(doc: &Document) -> Result<Vec<u8>, String> {
                 rtf.colours.push(colour);
             }
         }
-        for s in std::iter::once(&p.style).chain(p.chars.iter().map(|c| &c.style)) {
+        for s in std::iter::once(&p.style).chain(p.chars.iter().map(|c| &*c.style)) {
             if !rtf.fonts.contains(&s.font) {
                 rtf.fonts.push(s.font.clone());
             }

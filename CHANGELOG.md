@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.15
+
+- Shared repeated character styles in memory using copy-on-write storage, reducing text and undo snapshot allocations without changing the native schema.
+- Released the last closed editor and its undo history, plus stale document view caches on switching.
+- Added a bounded 25-document switching stress probe and regressions for style sharing, independent style edits, legacy files and last-tab cleanup.
+
 ## 0.1.14
 
 - Fixed recent-document previews measuring a system font before it becomes active, which could close the app during startup. Repeated font requests within one rendering pass now defer until activation.

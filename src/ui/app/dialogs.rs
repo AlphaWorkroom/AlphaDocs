@@ -210,7 +210,7 @@ if revision == self.session.editor.revision { self.session.editor.annotate_text(
 } else {
 let mut style = self.session.editor.typing.clone();
 style.font = "Noto Emoji".into();
-self.session.editor.insert_rich(vec![emoji.as_str().chars().map(|ch| StyledChar { ch, style: style.clone() }).collect()]);
+self.session.editor.insert_rich(vec![emoji.as_str().chars().map(|ch| StyledChar { ch, style: style.clone().into() }).collect()]);
 }
 close = true;
 }

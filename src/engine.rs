@@ -280,6 +280,20 @@ impl Editor {
         let anchor = self.anchor;
         f(self);
         self.refresh_changed_table_calculations(&old);
+        for (index, block) in self.doc.blocks.iter_mut().enumerate() {
+            if old.blocks.get(index) == Some(block) {
+                continue;
+            }
+            match block {
+                Block::Paragraph(p) => p.share_styles(),
+                Block::Table(rows) => {
+                    for p in rows.iter_mut().flatten() {
+                        p.share_styles();
+                    }
+                }
+                _ => {}
+            }
+        }
         if self.doc != old {
             self.table_selection = None;
             if let Some(shared) = self.collaboration.as_mut() {
@@ -610,7 +624,7 @@ impl Editor {
             self.typing = p
                 .chars
                 .get(self.caret.offset.saturating_sub(1))
-                .map(|c| c.style.clone())
+                .map(|c| (*c.style).clone())
                 .unwrap_or_else(|| p.style.clone());
         }
     }
@@ -783,7 +797,7 @@ impl Editor {
                 .chars()
                 .map(|ch| StyledChar {
                     ch,
-                    style: style.clone(),
+                    style: style.clone().into(),
                 })
                 .collect();
             let len = chars.len();
@@ -802,7 +816,7 @@ impl Editor {
                 s.chars()
                     .map(|ch| StyledChar {
                         ch,
-                        style: style.clone(),
+                        style: style.clone().into(),
                     })
                     .collect()
             })
@@ -846,7 +860,7 @@ impl Editor {
                     self.caret.offset..self.caret.offset,
                     vec![StyledChar {
                         ch: '\n',
-                        style: self.typing.clone(),
+                        style: self.typing.clone().into(),
                     }],
                 );
                 self.caret.offset += 1;
@@ -1116,13 +1130,13 @@ impl Editor {
                 let style = p
                     .chars
                     .get(s.offset)
-                    .map(|c| c.style.clone())
+                    .map(|c| (*c.style).clone())
                     .unwrap_or_else(|| p.style.clone());
                 let chars: Vec<_> = replacement
                     .chars()
                     .map(|ch| StyledChar {
                         ch,
-                        style: style.clone(),
+                        style: style.clone().into(),
                     })
                     .collect();
                 p.replace_text(s.offset..s.offset, chars);

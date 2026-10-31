@@ -1,0 +1,13 @@
+# Stage 38 — multi-document memory
+
+31 October 2026. Completion criteria: bounded 25-document switching comparison, unchanged editing/interchange behavior, cleanup after closing the final tab, full relevant automated checks, and an isolated native smoke test. No user profile/documents, clipboard or physical devices are used.
+
+A new ignored stress probe opens 25 synthetic documents, each with 100 paragraphs of approximately 475 characters, and visits all tabs four times through two complete UI frames per switch. The unchanged before/after workload ran in separate processes sampled every two seconds with a 900 MiB private-memory stop condition. Before: peak private allocation 161,497,088 bytes (154.02 MiB). After: 50,225,152 bytes (47.90 MiB), approximately 68.9% lower. Both plateaued; the reported whole-PC crash and a continuously growing leak were not reproduced. These measurements exclude a native graphics device and must not be presented as total desktop-app memory.
+
+The main avoidable allocation was a full TextStyle, including owned strings, per character. StyledChar now holds a shared immutable style, with copy-on-write mutation and pointer-fast equality. Consecutive builders use a one-entry per-thread weak cache, not a global map retaining old styles. Formatting transactions consolidate equal neighboring styles after mutation; set_heading and both native text encodings retain sharing. Existing SharedVec behavior remains intact. StyledChar occupies at most 16 bytes on tested targets instead of embedding the full style. JSON/OOXML/PDF/clipboard representations do not change. Schema is unchanged.
+
+Closing the last saved tab now drops the old editor and history. reset_document_view also drops stale measurement and text caches immediately. A new last-tab test marks its synthetic session saved, so it never touches real persistence.
+
+Local full all-target/all-feature run: 288 library, 3 speech worker and 5 compatibility tests passed, zero failures. Five library tests are explicitly ignored (including the separately run stress probe); the existing hardware graphics test is also ignored in the ordinary run. Strict all-target/all-feature Clippy passed. Native app was compiled and launched with 25 synthetic saved documents in an isolated profile. It rendered, switched to another tab and back, remained responsive, and private allocation stayed approximately 573–576 MiB including native graphics/driver overhead. This brief native check is not a long-running GPU leak proof. Screenshots and memory samples are local under qa/stage38. The test app was closed and computer-use JS session reset immediately afterward.
+
+Source version 0.1.15; release/package verification pending. No Mac/Linux runtime claim follows from Windows checks.

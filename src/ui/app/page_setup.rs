@@ -120,7 +120,7 @@ impl AlphaDocs {
                         ui.label(label);
                         let mut text = paragraph.text();
                         if ui.add(egui::TextEdit::singleline(&mut text).desired_width(320.0).char_limit(512)).changed() {
-                            paragraph.chars = text.chars().map(|ch| StyledChar { ch, style: paragraph.style.clone() }).collect();
+                            paragraph.chars = text.chars().map(|ch| StyledChar { ch, style: paragraph.style.clone().into() }).collect();
                         }
                         ui.horizontal(|ui| { for (a, label) in [(Alignment::Left,"Left"),(Alignment::Center,"Centre"),(Alignment::Right,"Right")] { ui.selectable_value(&mut paragraph.alignment,a,label); } });
                     }

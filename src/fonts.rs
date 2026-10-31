@@ -351,7 +351,7 @@ pub fn prepare(ctx: &Context, doc: &Document, typing: &TextStyle) -> bool {
             .chars
             .iter()
             .chain(&doc.page.footer.chars)
-            .map(|c| &c.style),
+            .map(|c| &*c.style),
     );
     for block in (0..doc.tabs.len()).flat_map(|i| doc.tab_blocks(i)) {
         let paragraphs: Vec<_> = match block {

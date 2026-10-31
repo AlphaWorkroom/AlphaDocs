@@ -170,7 +170,7 @@ pub fn plain_content(text: &str, style: &TextStyle, width: f32) -> ClipboardCont
             let mut p = Paragraph::from_text(line);
             p.style = style.clone();
             for c in &mut p.chars {
-                c.style = style.clone();
+                c.style = style.clone().into();
             }
             Block::Paragraph(p)
         })
@@ -355,7 +355,7 @@ impl Parser {
                 }
                 self.paragraph.chars.push(StyledChar {
                     ch,
-                    style: style.clone(),
+                    style: style.clone().into(),
                 });
             }
             return;
@@ -530,7 +530,7 @@ impl Parser {
                             if !paragraph.chars.is_empty() {
                                 paragraph.chars.push(StyledChar {
                                     ch: '\n',
-                                    style: style.clone(),
+                                    style: style.clone().into(),
                                 });
                             }
                             paragraph.append_text(p);
@@ -586,7 +586,10 @@ impl Parser {
             return;
         }
         if name == "br" {
-            self.paragraph.chars.push(StyledChar { ch: '\n', style });
+            self.paragraph.chars.push(StyledChar {
+                ch: '\n',
+                style: style.into(),
+            });
             return;
         }
         if name == "hr" {

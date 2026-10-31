@@ -250,7 +250,7 @@ pub(super) fn read_drawing(
             } else {
                 text.chars.push(StyledChar {
                     ch: '\n',
-                    style: text.style.clone(),
+                    style: text.style.clone().into(),
                 });
                 text.chars.extend(more.chars);
             }

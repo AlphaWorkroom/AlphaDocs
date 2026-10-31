@@ -174,12 +174,12 @@ pub fn encode(doc: &Document, layout: &Layout) -> Result<Vec<u8>, String> {
             .chars
             .iter()
             .chain(&doc.page.footer.chars)
-            .map(|c| c.style.clone()),
+            .map(|c| (*c.style).clone()),
     );
     for address in doc.addresses() {
         if let Some(p) = doc.paragraph(address) {
             styles.push(p.style.clone());
-            styles.extend(p.chars.iter().map(|c| c.style.clone()));
+            styles.extend(p.chars.iter().map(|c| (*c.style).clone()));
         }
     }
     let mut faces = HashMap::new();

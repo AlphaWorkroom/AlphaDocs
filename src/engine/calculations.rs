@@ -46,7 +46,7 @@ pub fn edit_drawing_text(paragraph: &Paragraph, new_text: &str) -> Paragraph {
         .chars
         .get(start.saturating_sub(1))
         .map(|c| c.style.clone())
-        .unwrap_or_else(|| paragraph.style.clone());
+        .unwrap_or_else(|| paragraph.style.clone().into());
     editor.insert_rich(vec![
         insert
             .chars()
@@ -84,7 +84,7 @@ impl Editor {
                     .chars()
                     .map(|ch| StyledChar {
                         ch,
-                        style: p.style.clone(),
+                        style: p.style.clone().into(),
                     })
                     .collect();
                 p.replace_text(0..p.chars.len(), chars);
@@ -116,7 +116,7 @@ impl Editor {
                     .chars()
                     .map(|ch| StyledChar {
                         ch,
-                        style: p.style.clone(),
+                        style: p.style.clone().into(),
                     })
                     .collect();
                 p.replace_text(0..p.chars.len(), chars);

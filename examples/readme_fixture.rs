@@ -16,7 +16,7 @@ fn paragraph(text: &str, size: f32, serif: bool, bold: bool, color: [u8; 3]) -> 
             .chars()
             .map(|ch| StyledChar {
                 ch,
-                style: style.clone(),
+                style: style.clone().into(),
             })
             .collect(),
         style,

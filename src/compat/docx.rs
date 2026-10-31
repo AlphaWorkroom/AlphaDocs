@@ -1075,7 +1075,7 @@ fn collect_runs(
                     }
                     p.chars.extend(text.chars().map(|ch| StyledChar {
                         ch,
-                        style: s.clone(),
+                        style: s.clone().into(),
                     }));
                 }
             }
@@ -1761,7 +1761,7 @@ pub fn import(path: &Path) -> Result<(Document, Vec<String>), String> {
                         for more in paragraphs {
                             p.chars.push(StyledChar {
                                 ch: '\n',
-                                style: p.style.clone(),
+                                style: p.style.clone().into(),
                             });
                             p.chars.extend(more.chars);
                         }
@@ -1881,7 +1881,7 @@ pub fn import(path: &Path) -> Result<(Document, Vec<String>), String> {
                                             if !p.chars.is_empty() {
                                                 p.chars.push(StyledChar {
                                                     ch: '\n',
-                                                    style: p.style.clone(),
+                                                    style: p.style.clone().into(),
                                                 });
                                             }
                                             p.chars.extend(more.chars);
@@ -1963,7 +1963,7 @@ pub fn import(path: &Path) -> Result<(Document, Vec<String>), String> {
                                     .chars()
                                     .map(|ch| StyledChar {
                                         ch,
-                                        style: style.clone(),
+                                        style: style.clone().into(),
                                     })
                                     .collect(),
                             );

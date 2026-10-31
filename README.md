@@ -31,7 +31,7 @@ The Windows installer requires .NET Framework 4.8. Downloads include the app, it
 
 ## Features
 
-New in 0.1.14: a recent-document preview startup fix, plus formatted copying to other editors. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md).
+New in 0.1.15: lower memory use for text and undo history when working with multiple documents. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md).
 
 
 ### Multiple documents. One window.
