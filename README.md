@@ -31,7 +31,7 @@ The Windows installer requires .NET Framework 4.8. Downloads include the app, it
 
 ## Features
 
-New in 0.1.15: lower memory use for text and undo history when working with multiple documents. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md).
+New in 0.1.16: faster long-document previews, Find/Replace and startup, with long-table stress checks. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [long-document QA results](docs/QA_STAGE39.md).
 
 
 ### Multiple documents. One window.

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.16
+
+- Homepage thumbnails measure only the first page and skip offscreen cards; recent word counts are reused instead of scanning whole documents every frame.
+- Restored open documents share library snapshots instead of decoding the same files twice at startup.
+- Find reuses results until the document or query changes, avoids per-character string allocations and preserves Unicode grapheme boundaries.
+- Replace All batches changes within each paragraph, retains one-step Undo and scrolls to the resulting caret. Large and rectangular selections no longer fill the Find field with unusable queries.
+- Caret navigation supersedes unfinished toolkit scroll animations, keeping the viewport aligned with the document position.
+- Background spelling checks cancel obsolete work after document/revision changes and stop when disabled.
+- Added long-table pagination, editing, native/DOCX round-trip and bounded 25-document performance checks.
+
 ## 0.1.15
 
 - Shared repeated character styles in memory using copy-on-write storage, reducing text and undo snapshot allocations without changing the native schema.

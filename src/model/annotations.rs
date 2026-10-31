@@ -5,6 +5,11 @@ impl Paragraph {
     pub(crate) fn replace_text(&mut self, range: std::ops::Range<usize>, chars: Vec<StyledChar>) {
         self.formula = None;
         let inserted = chars.len();
+        self.transform_annotations(&range, inserted);
+        self.chars.splice(range, chars);
+        self.snap_annotations();
+    }
+    fn transform_annotations(&mut self, range: &std::ops::Range<usize>, inserted: usize) {
         let removed = range.end - range.start;
         for note in &mut self.annotations {
             if removed == 0 {
@@ -29,7 +34,24 @@ impl Paragraph {
                 note.end = note.end.max(note.start);
             }
         }
-        self.chars.splice(range, chars);
+    }
+    /// Apply ordered, non-overlapping edits in one allocation, while moving
+    /// annotation endpoints at each real edit offset in reverse order.
+    pub(crate) fn replace_many(&mut self, edits: Vec<(std::ops::Range<usize>, Vec<StyledChar>)>) {
+        let mut result = Vec::with_capacity(self.chars.len());
+        let mut cursor = 0;
+        for (range, chars) in &edits {
+            debug_assert!(cursor <= range.start && range.end <= self.chars.len());
+            result.extend_from_slice(&self.chars[cursor..range.start]);
+            result.extend_from_slice(chars);
+            cursor = range.end;
+        }
+        result.extend_from_slice(&self.chars[cursor..]);
+        for (range, chars) in edits.iter().rev() {
+            self.transform_annotations(range, chars.len());
+        }
+        self.formula = None;
+        self.chars = result.into();
         self.snap_annotations();
     }
     pub(crate) fn split_text(&mut self, offset: usize) -> Self {
@@ -98,5 +120,31 @@ impl Paragraph {
                 n.end = boundaries[end];
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    #[test]
+    fn batch_replacement_matches_sequential_anchor_transforms_and_preserves_styles() {
+        let mut original = Paragraph::from_text("One café, two café, three café.");
+        original.annotations.push(TextAnnotation {
+            id: "note".into(),
+            start: 4,
+            end: 28,
+            comments: Default::default(),
+            reactions: Default::default(),
+        });
+        let edits = vec![
+            (4..8, Paragraph::from_text("Tea").chars.to_vec()),
+            (13..17, Paragraph::from_text("Coffee").chars.to_vec()),
+        ];
+        let mut sequential = original.clone();
+        for (range, chars) in edits.iter().rev() {
+            sequential.replace_text(range.clone(), chars.clone());
+        }
+        original.replace_many(edits);
+        assert_eq!(original, sequential);
     }
 }

@@ -1085,20 +1085,30 @@ impl Editor {
             return vec![];
         }
         let mut result = vec![];
+        let needle: Vec<char> = query.chars().collect();
+        let folded: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
         for a in self.doc.addresses() {
             let p = self.doc.paragraph(a).expect("paragraph");
             let source = p.text();
-            let needle: Vec<char> = query.chars().collect();
             let chars: Vec<char> = source.chars().collect();
+            let mut boundaries = vec![false; chars.len() + 1];
+            boundaries[0] = true;
+            let mut offset = 0;
+            for grapheme in source.graphemes(true) {
+                offset += grapheme.chars().count();
+                boundaries[offset] = true;
+            }
             let mut i = 0;
             while i + needle.len() <= chars.len() {
-                let hay: String = chars[i..i + needle.len()].iter().collect();
                 if (if case {
-                    hay == query
+                    chars[i..i + needle.len()] == needle
                 } else {
-                    hay.to_lowercase() == query.to_lowercase()
-                }) && p.snap(i) == i
-                    && p.snap(i + needle.len()) == i + needle.len()
+                    chars[i..i + needle.len()]
+                        .iter()
+                        .flat_map(|c| c.to_lowercase())
+                        .eq(folded.iter().copied())
+                }) && boundaries[i]
+                    && boundaries[i + needle.len()]
                 {
                     result.push((
                         Position {
@@ -1121,11 +1131,13 @@ impl Editor {
     pub fn replace_all(&mut self, query: &str, replacement: &str, case: bool) -> usize {
         let matches = self.find(query, case);
         let count = matches.len();
+        if count == 0 {
+            return 0;
+        }
         self.transaction(|e| {
-            for (s, end) in matches.into_iter().rev() {
-                e.anchor = s;
-                e.caret = end;
-                e.delete_inner();
+            let first = matches[0].0;
+            let mut edits = std::collections::BTreeMap::<Address, Vec<_>>::new();
+            for (s, end) in matches {
                 let p = e.doc.paragraph_mut(s.address).expect("paragraph");
                 let style = p
                     .chars
@@ -1139,8 +1151,19 @@ impl Editor {
                         style: style.clone().into(),
                     })
                     .collect();
-                p.replace_text(s.offset..s.offset, chars);
+                edits
+                    .entry(s.address)
+                    .or_default()
+                    .push((s.offset..end.offset, chars));
             }
+            for (address, replacements) in edits {
+                e.doc
+                    .paragraph_mut(address)
+                    .expect("paragraph")
+                    .replace_many(replacements);
+            }
+            e.caret = first;
+            e.anchor = first;
         });
         self.clamp();
         count
@@ -1215,6 +1238,33 @@ fn snapshot_weight(snapshot: &Snapshot) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_find_and_replace_keep_grapheme_boundaries_table_addresses_and_undo() {
+        let mut doc = Document::new("Long search");
+        doc.blocks = vec![
+            Block::Paragraph(Paragraph::from_text(&"Café e\u{301} 👩‍🔬 ".repeat(2000))),
+            Block::Table(vec![vec![Paragraph::from_text("Last CAFÉ cell")]]),
+        ];
+        let mut editor = Editor::new(doc);
+        let original = editor.doc.clone();
+        let matches = editor.find("café", false);
+        assert_eq!(matches.len(), 2001);
+        assert_eq!(matches.last().unwrap().0.address.block, 1);
+        let plain_e = editor.find("e", true);
+        assert_eq!(
+            plain_e.len(),
+            1,
+            "Only the plain e in the table cell may match"
+        );
+        assert_eq!(plain_e[0].0.address.block, 1);
+        assert!(
+            editor.find("👩", true).is_empty(),
+            "Do not split an emoji grapheme"
+        );
+        assert_eq!(editor.replace_all("CAFÉ", "Tea", false), 2001);
+        editor.undo();
+        assert_eq!(editor.doc, original);
+    }
     use std::sync::{Arc, Mutex};
 
     #[test]

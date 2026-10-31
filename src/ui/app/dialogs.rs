@@ -385,6 +385,26 @@ Dialog::Find=>{
         }
     }
 
+    fn find_results(&mut self) -> std::sync::Arc<Vec<(Position, Position)>> {
+        let editor = &self.session.editor;
+        if let Some(cache) = &self.find_cache
+            && cache.document == editor.doc.id
+            && cache.revision == editor.revision
+            && cache.query == self.find_query
+            && cache.case == self.case_sensitive
+        {
+            return cache.matches.clone();
+        }
+        let matches = std::sync::Arc::new(editor.find(&self.find_query, self.case_sensitive));
+        self.find_cache = Some(FindCache {
+            document: editor.doc.id.clone(),
+            revision: editor.revision,
+            query: self.find_query.clone(),
+            case: self.case_sensitive,
+            matches: matches.clone(),
+        });
+        matches
+    }
     fn find_window(&mut self, ctx: &Context) {
         let mut open = true;
 
@@ -395,10 +415,7 @@ Dialog::Find=>{
             return;
         }
 
-        let matches = self
-            .session
-            .editor
-            .find(&self.find_query, self.case_sensitive);
+        let matches = self.find_results();
 
         let p = self.palette;
         let window = egui::Window::new("Find and replace")
@@ -511,7 +528,12 @@ Dialog::Find=>{
                                     .min_size(vec2(100.0, 40.0)),
                             )
                             .clicked();
-                        all = primary(ui, "Replace all", p, true).clicked();
+                        let response = primary(ui, "Replace all", p, true);
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(Id::new("replace_all_bounds"), response.rect)
+                        });
+                        all = response.clicked();
                     });
                 });
             });
@@ -527,6 +549,9 @@ Dialog::Find=>{
             return;
         }
 
+        // Input and Enter may arrive together. Actions use the updated query,
+        // not the results displayed before this pass's text-field events.
+        let matches = self.find_results();
         if (next || previous) && !matches.is_empty() {
             self.find_index = if !self.find_active {
                 if previous { matches.len() - 1 } else { 0 }
@@ -567,6 +592,12 @@ Dialog::Find=>{
             );
 
             self.status = format!("Replaced {count} matches");
+            self.find_index = 0;
+            self.find_active = false;
+            if count > 0 {
+                self.scroll_caret = true;
+                ctx.request_repaint();
+            }
         }
     }
 }

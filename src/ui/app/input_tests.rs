@@ -1,5 +1,314 @@
 use super::*;
 #[test]
+fn replacement_caret_scroll_reaches_an_unpainted_first_table_page() {
+    let (ctx, mut app) = editor();
+    app.session.editor = crate::engine::Editor::new(long_table_workload(0));
+    app.session.editor.place(
+        Position {
+            address: Address {
+                block: 7,
+                row: 124,
+                cell: 4,
+            },
+            offset: 200,
+        },
+        false,
+    );
+    app.scroll_caret = true;
+    for _ in 0..3 {
+        image_frame(&ctx, &mut app, vec![]);
+    }
+    let id = ctx
+        .data(|d| d.get_temp::<Id>(Id::new("canvas_scroll_id")))
+        .unwrap();
+    assert!(egui::scroll_area::State::load(&ctx, id).unwrap().offset.y > 100_000.0);
+    app.dialog = Some(Dialog::Find);
+    app.find_query = "results".into();
+    app.replace_text = "records".into();
+    for _ in 0..3 {
+        image_frame(&ctx, &mut app, vec![]);
+    }
+    let rect = ctx
+        .data(|d| d.get_temp::<Rect>(Id::new("replace_all_bounds")))
+        .unwrap();
+    let point = rect.center();
+    image_frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(point),
+            pointer(point, egui::PointerButton::Primary, true),
+            pointer(point, egui::PointerButton::Primary, false),
+        ],
+    );
+    assert_eq!(app.status, "Replaced 10000 matches");
+    // A saved/in-flight toolkit scroll animation must not override explicit
+    // document navigation. State has no public cancellation method.
+    let state = egui::scroll_area::State::load(&ctx, id).unwrap();
+    let mut persisted = serde_json::to_value(state).unwrap();
+    persisted["offset_target"][1] =
+        serde_json::json!({"animation_time_span":[-100.0,-90.0],"target_offset":state.offset.y});
+    serde_json::from_value::<egui::scroll_area::State>(persisted)
+        .unwrap()
+        .store(&ctx, id);
+    for _ in 0..3 {
+        image_frame(&ctx, &mut app, vec![]);
+    }
+    let offset = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
+    assert!(
+        offset < 1000.0,
+        "First replacement must be brought into view: {offset}"
+    );
+}
+#[test]
+fn find_prefills_short_text_but_keeps_query_for_table_or_large_selections() {
+    let (ctx, mut app) = editor();
+    app.session.editor.insert("Selected café");
+    app.session.editor.select_all();
+    app.execute(Action::Find, &ctx);
+    assert_eq!(app.find_query, "Selected café");
+    app.session.editor.insert(&"Long selection ".repeat(40));
+    app.session.editor.select_all();
+    app.execute(Action::Find, &ctx);
+    assert_eq!(app.find_query, "Selected café");
+    app.execute(Action::Table(2, 2), &ctx);
+    let block = app.session.editor.caret.address.block;
+    app.session.editor.insert("Table content");
+    assert!(app.session.editor.select_table_row(block, 0));
+    app.execute(Action::Find, &ctx);
+    assert_eq!(app.find_query, "Selected café");
+}
+#[test]
+fn find_reuses_results_but_refreshes_for_query_input_and_document_edits() {
+    let (ctx, mut app) = editor();
+    app.session.editor.insert("First Café, second café.");
+    app.session.editor.place(Position::default(), false);
+    app.dialog = Some(Dialog::Find);
+    app.find_query.clear();
+    app.find_focus = true;
+    image_frame(&ctx, &mut app, vec![]);
+    image_frame(&ctx, &mut app, vec![]);
+    image_frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::Text("café".into()),
+            key(Key::Enter, egui::Modifiers::NONE),
+        ],
+    );
+    assert_eq!(app.session.editor.selected_text(), "Café");
+    let cached = app.find_cache.as_ref().unwrap().matches.clone();
+    assert_eq!(cached.len(), 2);
+    image_frame(&ctx, &mut app, vec![]);
+    assert!(std::sync::Arc::ptr_eq(
+        &cached,
+        &app.find_cache.as_ref().unwrap().matches
+    ));
+    app.session.editor.place(
+        Position {
+            address: Address::default(),
+            offset: 24,
+        },
+        false,
+    );
+    app.session.editor.insert(" café");
+    image_frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.find_cache.as_ref().unwrap().matches.len(), 3);
+}
+fn long_table_workload(index: usize) -> Document {
+    let mut doc = Document::new(&format!("Long table workload {index}"));
+    doc.blocks.clear();
+    for section in 0..4 {
+        let mut heading = Paragraph::from_text(&format!("Section {section}"));
+        heading.set_heading(2);
+        doc.blocks.push(Block::Paragraph(heading));
+        doc.blocks.push(Block::Table(
+            (0..125)
+                .map(|row| {
+                    (0..5).map(|column| Paragraph::from_text(&format!(
+                "Document {index}, section {section}, row {row}, column {column}. {}",
+                "Review the recorded results and verify the next action. ".repeat(4)
+            ))).collect()
+                })
+                .collect(),
+        ));
+    }
+    doc
+}
+#[test]
+fn long_table_first_page_preview_matches_full_pagination_without_shaping_later_rows() {
+    let ctx = Context::default();
+    fonts::install(&ctx);
+    let doc = long_table_workload(0);
+    let original = doc.clone();
+    let mut output = ctx.run_ui(Default::default(), |_| {
+        let full = Layout::measure(&ctx, &doc);
+        let preview = Layout::measure_preview(&ctx, &doc);
+        assert_eq!(full.pages, 500);
+        assert_eq!(preview.pages, 1);
+        let first: Vec<_> = full.lines.iter().filter(|line| line.page == 0).collect();
+        assert_eq!(first.len(), preview.lines.len());
+        for (expected, actual) in first.iter().zip(&preview.lines) {
+            assert_eq!(
+                (
+                    expected.address,
+                    expected.start,
+                    expected.end,
+                    expected.rect
+                ),
+                (actual.address, actual.start, actual.end, actual.rect)
+            );
+        }
+        assert!(
+            preview
+                .lines
+                .iter()
+                .all(|line| line.address.block <= 1 && line.address.row < 3)
+        );
+        let last_cell = Address {
+            block: 7,
+            row: 124,
+            cell: 4,
+        };
+        let (page, rect) = full
+            .objects
+            .iter()
+            .find_map(|object| match object {
+                layout::Object::Border {
+                    page,
+                    rect,
+                    address,
+                } if *address == last_cell => Some((*page, *rect)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(full.hit(page, rect.center()).unwrap().address, last_cell);
+    });
+    output.textures_delta.clear();
+    assert_eq!(doc, original);
+}
+#[test]
+#[ignore = "Large native/DOCX interchange audit; run separately"]
+fn long_table_native_docx_roundtrip_audit() {
+    let mut doc = long_table_workload(0);
+    if let Block::Table(rows) = &mut doc.blocks[1] {
+        rows[0][0].box_style = Some(BoxStyle {
+            fill: Some([220, 230, 245]),
+            ..Default::default()
+        });
+        rows[0][0].chars[0].style.bold = true;
+    }
+    let root = std::env::temp_dir().join(format!("alphadocs-long-audit-{}", doc.id));
+    std::fs::create_dir_all(&root).unwrap();
+    let native = root.join("large.adocs");
+    let word = root.join("large.docx");
+    let start = Instant::now();
+    persistence::save_document(&doc, &native).unwrap();
+    let reopened = persistence::load_document(&native).unwrap();
+    assert_eq!(reopened, doc);
+    let native_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    compat::docx::export(&doc, &word).unwrap();
+    let (reopened, _) = compat::docx::import(&word).unwrap();
+    assert_eq!(reopened.blocks.len(), doc.blocks.len());
+    for (expected, actual) in doc.blocks.iter().zip(&reopened.blocks) {
+        match (expected, actual) {
+            (Block::Paragraph(a), Block::Paragraph(b)) => assert_eq!(a.text(), b.text()),
+            (Block::Table(a), Block::Table(b)) => {
+                assert_eq!(a.len(), b.len());
+                for (row_a, row_b) in a.iter().zip(b) {
+                    assert_eq!(row_a.len(), row_b.len());
+                    for (a, b) in row_a.iter().zip(row_b) {
+                        assert_eq!(a.text(), b.text());
+                        assert_eq!(a.box_style, b.box_style);
+                        assert_eq!(a.chars[0].style.bold, b.chars[0].style.bold);
+                    }
+                }
+            }
+            _ => panic!("Long document block type changed on DOCX round trip"),
+        }
+    }
+    println!(
+        "TABLE_INTERCHANGE native_save_load_ms={native_ms:.2} docx_save_load_ms={:.2}",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "Long table-heavy 25-document performance probe; run separately with a memory cap"]
+fn long_table_document_performance_probe() {
+    let (ctx, mut app) = editor();
+    app.prefs.autosave = false;
+    app.prefs.check_updates = false;
+    app.prefs.spelling_suggestions = false;
+    app.prefs.grammar_suggestions = false;
+    app.session.editor.set_auto_recalculate_tables(false);
+    for index in 0..25 {
+        let mut session = DocumentSession::new(long_table_workload(index), None);
+        session.saved_library_revision = 0;
+        app.tabs.open(&mut app.session, session);
+    }
+    println!("TABLE_PHASE loaded 25 documents, each with 2500 cells");
+    let mut switches = vec![];
+    for index in 0..25 {
+        let start = Instant::now();
+        app.tabs.switch(&mut app.session, index);
+        app.reset_document_view();
+        image_frame(&ctx, &mut app, vec![]);
+        image_frame(&ctx, &mut app, vec![]);
+        switches.push(start.elapsed().as_secs_f64() * 1000.0);
+        let pages = app.layout.as_ref().unwrap().pages;
+        assert!(
+            pages >= 100,
+            "Workload must actually paginate to a long document"
+        );
+        println!(
+            "TABLE_SWITCH {index} pages={pages} ms={:.2}",
+            switches.last().unwrap()
+        );
+    }
+    let mut idle = vec![];
+    for _ in 0..12 {
+        let start = Instant::now();
+        image_frame(&ctx, &mut app, vec![]);
+        idle.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    let position = Position {
+        address: Address {
+            block: 7,
+            row: 124,
+            cell: 4,
+        },
+        offset: 0,
+    };
+    app.session.editor.place(position, false);
+    app.scroll_caret = true;
+    image_frame(&ctx, &mut app, vec![]);
+    ctx.memory_mut(|m| m.request_focus(Id::new("document_canvas")));
+    let before = app.session.editor.doc.clone();
+    let start = Instant::now();
+    image_frame(&ctx, &mut app, vec![Event::Text("Edited ".into())]);
+    let edit_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(
+        app.session
+            .editor
+            .doc
+            .paragraph(position.address)
+            .unwrap()
+            .text()
+            .starts_with("Edited ")
+    );
+    app.session.editor.undo();
+    assert_eq!(app.session.editor.doc, before);
+    switches.sort_by(f64::total_cmp);
+    idle.sort_by(f64::total_cmp);
+    println!(
+        "TABLE_RESULT cold_p50_ms={:.2} cold_p95_ms={:.2} idle_p95_ms={:.2} edit_ms={edit_ms:.2}",
+        switches[12], switches[23], idle[11]
+    );
+}
+#[test]
 #[ignore = "Bounded 25-document memory stress probe; run separately"]
 fn twenty_five_document_switching_memory_probe() {
     let (ctx, mut app) = editor();

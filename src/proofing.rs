@@ -29,11 +29,18 @@ fn dictionary() -> Result<&'static spellbook::Dictionary, String> {
         .map_err(Clone::clone)
 }
 pub fn check(doc: &Document, ignored: &[String]) -> Result<Vec<Issue>, String> {
-    check_document(doc, ignored, true)
+    check_document(doc, ignored, true, &|| false)
 }
 /// Background markers avoid computing suggestions for every misspelling.
 pub fn markers(doc: &Document, ignored: &[String]) -> Result<Vec<Issue>, String> {
-    check_document(doc, ignored, false)
+    check_document(doc, ignored, false, &|| false)
+}
+pub(crate) fn markers_cancellable(
+    doc: &Document,
+    ignored: &[String],
+    cancelled: &impl Fn() -> bool,
+) -> Result<Vec<Issue>, String> {
+    check_document(doc, ignored, false, cancelled)
 }
 pub fn suggestions(word: &str) -> Result<Vec<String>, String> {
     let mut list = vec![];
@@ -45,12 +52,19 @@ fn check_document(
     doc: &Document,
     ignored: &[String],
     with_suggestions: bool,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<Vec<Issue>, String> {
+    if cancelled() {
+        return Err("Proofing cancelled".into());
+    }
     let dictionary = dictionary()?;
     let ignored: HashSet<_> = ignored.iter().map(|w| w.to_lowercase()).collect();
     let mut issues = vec![];
     let mut cache: HashMap<String, Vec<String>> = HashMap::new();
     for address in doc.addresses() {
+        if cancelled() {
+            return Err("Proofing cancelled".into());
+        }
         let Some(p) = doc.paragraph(address) else {
             continue;
         };
@@ -70,6 +84,9 @@ fn check_document(
             })
             .collect();
         for (index, &(byte, word, start)) in words.iter().enumerate() {
+            if index % 128 == 0 && cancelled() {
+                return Err("Proofing cancelled".into());
+            }
             if network.iter().any(|r| r.contains(&byte))
                 || p.chars
                     .iter()

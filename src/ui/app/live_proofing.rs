@@ -6,6 +6,7 @@ use std::{
     collections::HashSet,
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
     },
 };
@@ -19,7 +20,11 @@ fn source(editor: &Editor) -> Source {
         editor.revision,
     )
 }
-type Pending = (Source, Receiver<Result<Vec<Issue>, String>>);
+type Pending = (
+    Source,
+    Receiver<Result<Vec<Issue>, String>>,
+    Arc<AtomicBool>,
+);
 #[derive(Default)]
 pub(super) struct LiveProof {
     source: Option<Source>,
@@ -41,7 +46,14 @@ impl LiveProof {
 }
 impl AlphaDocs {
     pub(super) fn poll_live_proof(&mut self, ctx: &Context) {
-        if self.home {
+        if self.home || !(self.prefs.spelling_suggestions || self.prefs.grammar_suggestions) {
+            if let Some((_, _, cancel)) = self.live_proof.pending.take() {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            self.live_proof.source = None;
+            self.live_proof.due = None;
+            self.live_proof.issues = Arc::default();
+            self.live_proof.context = None;
             return;
         }
         let current = source(&self.session.editor);
@@ -49,13 +61,16 @@ impl AlphaDocs {
         if state.source.as_ref() != Some(&current)
             || state.dictionary != self.prefs.personal_dictionary
         {
+            if let Some((_, _, cancel)) = state.pending.take() {
+                cancel.store(true, Ordering::Relaxed);
+            }
             state.source = Some(current.clone());
             state.dictionary.clone_from(&self.prefs.personal_dictionary);
             state.issues = Arc::default();
             state.context = None;
             state.due = Some(Instant::now() + Duration::from_millis(350));
         }
-        if let Some((from, receiver)) = &state.pending {
+        if let Some((from, receiver, _)) = &state.pending {
             match receiver.try_recv() {
                 Ok(result) => {
                     if from == &current && state.due.is_none() {
@@ -86,11 +101,17 @@ impl AlphaDocs {
             let dictionary = state.dictionary.clone();
             let (tx, rx) = mpsc::channel();
             let repaint = ctx.clone();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let worker_cancel = cancel.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(crate::proofing::markers(&document, &dictionary));
+                let _ = tx.send(crate::proofing::markers_cancellable(
+                    &document,
+                    &dictionary,
+                    &|| worker_cancel.load(Ordering::Relaxed),
+                ));
                 repaint.request_repaint();
             });
-            state.pending = Some((current, rx));
+            state.pending = Some((current, rx, cancel));
             state.due = None;
         }
         if state.due.is_some() || state.pending.is_some() {
@@ -304,13 +325,33 @@ mod tests {
             grammar: false,
         }]))
         .unwrap();
-        app.live_proof.pending = Some((old, rx));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        app.live_proof.pending = Some((old, rx, cancelled.clone()));
         app.session.editor.insert("New revision");
         app.poll_live_proof(&ctx);
+        assert!(cancelled.load(Ordering::Relaxed));
         assert!(app.live_proof.current(&app.session.editor).is_empty());
         app.prefs.personal_dictionary.push("New".into());
         app.poll_live_proof(&ctx);
         assert!(app.live_proof.current(&app.session.editor).is_empty());
         assert!(app.live_proof.due.is_some());
+    }
+    #[test]
+    fn disabling_background_proofing_cancels_work_and_does_not_queue_more() {
+        let ctx = Context::default();
+        fonts::install(&ctx);
+        let prefs = Preferences {
+            spelling_suggestions: false,
+            grammar_suggestions: false,
+            ..Default::default()
+        };
+        let mut app = AlphaDocs::fresh(&ctx, prefs, vec![]);
+        app.home = false;
+        let (_, receiver) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        app.live_proof.pending = Some((source(&app.session.editor), receiver, cancelled.clone()));
+        app.poll_live_proof(&ctx);
+        assert!(cancelled.load(Ordering::Relaxed));
+        assert!(app.live_proof.pending.is_none() && app.live_proof.due.is_none());
     }
 }

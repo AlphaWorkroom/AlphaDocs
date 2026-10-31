@@ -195,8 +195,10 @@ pub struct AlphaDocs {
     clipboard: Option<ClipboardContent>,
     font_search: String,
     find_focus: bool,
+    find_cache: Option<FindCache>,
     fonts_checked: Option<(String, u64, String, bool, bool)>,
     content_cache: DocumentContentCache,
+    recent_word_counts: HashMap<String, usize>,
     emoji_picker: emoji_picker::EmojiPicker,
     colour_picker: Option<colours::PickerState>,
     table_drag: Option<table_controls::TableDrag>,
@@ -236,6 +238,13 @@ struct DocumentContentCache {
     text: String,
     counts: (usize, usize, usize),
     headings: Vec<(Address, u8, String)>,
+}
+struct FindCache {
+    document: String,
+    revision: u64,
+    query: String,
+    case: bool,
+    matches: std::sync::Arc<Vec<(Position, Position)>>,
 }
 impl AlphaDocs {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -346,8 +355,10 @@ impl AlphaDocs {
             clipboard: None,
             font_search: String::new(),
             find_focus: false,
+            find_cache: None,
             fonts_checked: None,
             content_cache: DocumentContentCache::default(),
+            recent_word_counts: HashMap::new(),
             emoji_picker: emoji_picker::EmojiPicker::default(),
             colour_picker: None,
             table_drag: None,
@@ -499,6 +510,7 @@ impl AlphaDocs {
         self.last_autosave = now;
     }
     fn reset_document_view(&mut self) {
+        self.find_cache = None;
         self.proof_state = None;
         self.measurement_cache.invalidate();
         self.content_cache = DocumentContentCache::default();
@@ -576,7 +588,15 @@ impl AlphaDocs {
             let Some(path) = persistence::existing_library_path(&entry.id) else {
                 continue;
             };
-            if let Ok(doc) = persistence::load_document(&path) {
+            // Startup already loaded the library for homepage cards. Share that
+            // immutable snapshot instead of decoding every open document twice.
+            let document = self
+                .recents
+                .iter()
+                .find(|recent| recent.path == path && recent.doc.id == entry.id)
+                .map(|recent| recent.doc.clone())
+                .map_or_else(|| persistence::load_document(&path), Ok);
+            if let Ok(doc) = document {
                 let mut session = DocumentSession::new(
                     doc,
                     entry.file.filter(|p| {
@@ -872,6 +892,7 @@ impl AlphaDocs {
                 self.flush();
                 self.home = true;
                 self.recents = persistence::recent();
+                self.recent_word_counts.clear();
                 self.persist_session();
             }
             Action::Undo => {
@@ -897,7 +918,11 @@ impl AlphaDocs {
             Action::SelectAll => self.session.editor.select_all(),
             Action::Find => {
                 let selected = self.session.editor.selected_text();
-                if !selected.is_empty() && !selected.contains('\n') {
+                if self.session.editor.table_selection().is_none()
+                    && !selected.is_empty()
+                    && !selected.contains(['\n', '\t'])
+                    && selected.chars().count() <= 256
+                {
                     self.find_query = selected;
                 }
                 self.find_focus = true;
@@ -2225,13 +2250,13 @@ impl AlphaDocs {
         }
         let mut scroll = egui::ScrollArea::both()
             .id_salt(salt)
-            .auto_shrink([false, false]);
-        let mut jumped = false;
+            .auto_shrink([false, false])
+            .animated(!self.scroll_caret);
         if self.scroll_caret
             && let Some(line) = l.caret_line(self.session.editor.caret)
         {
-            let offset =
-                egui::scroll_area::State::load(&ctx, scroll_id).map_or(0.0, |s| s.offset.y);
+            let state = egui::scroll_area::State::load(&ctx, scroll_id).unwrap_or_default();
+            let offset = state.offset.y;
             let top = ruler + 12.0 + line.page as f32 * (h + gap) + line.rect.top() * scale;
             let bottom = top + line.rect.height() * scale;
             let viewport = ui.available_height();
@@ -2241,8 +2266,12 @@ impl AlphaDocs {
                 } else {
                     bottom - viewport + 24.0
                 };
+                // The toolkit applies old animation targets after explicit
+                // offsets. A navigation jump must also discard that momentum.
+                let mut navigation = egui::scroll_area::State::default();
+                navigation.offset = vec2(state.offset.x, destination.max(0.0));
+                navigation.store(&ctx, scroll_id);
                 scroll = scroll.vertical_scroll_offset(destination.max(0.0));
-                jumped = true;
             }
         }
         let scroll_output = scroll.show(ui, |ui| {
@@ -2917,9 +2946,10 @@ impl AlphaDocs {
                     ctx.request_repaint_after(Duration::from_millis(450));
                 }
                 if self.scroll_caret {
-                    if !jumped {
-                        ui.scroll_to_rect(r.expand(24.0), None);
-                    }
+                    // Reassert the measured destination after ScrollArea::begin:
+                    // a previous toolkit animation can override an explicit offset.
+                    ui.scroll_to_rect(r.expand(24.0), None);
+                    ctx.request_repaint();
                     self.scroll_caret = false;
                 }
             }

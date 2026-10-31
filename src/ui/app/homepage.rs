@@ -297,11 +297,13 @@ pub(super) fn show(app: &mut AlphaDocs, ui: &mut Ui) {
                                             RichText::new(truncate(&doc.title, 25)).size(14.0),
                                         );
                                         ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(format!("{} words", doc.counts().0))
-                                                    .size(12.0)
-                                                    .color(p.muted),
-                                            );
+                                            if ui.is_rect_visible(ui.max_rect()) {
+                                                let words = app.recent_word_counts.entry(doc.id.clone())
+                                                    .or_insert_with(|| doc.counts().0);
+                                                ui.label(RichText::new(format!("{words} words")).size(12.0).color(p.muted));
+                                            } else {
+                                                ui.allocate_space(vec2(0.0, 18.0));
+                                            }
                                             ui.with_layout(
                                                 UiLayout::right_to_left(Align::Center),
                                                 |ui| {
@@ -433,13 +435,14 @@ fn paper(ui: &Ui, rect: Rect, hover: bool, p: Palette) {
     );
 }
 fn preview(ui: &Ui, doc: &Document, rect: Rect, p: Palette) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     if fonts::prepare(ui.ctx(), doc, &TextStyle::default()) {
         ui.ctx().request_repaint();
         return;
     }
-    let mut preview = doc.clone();
-    preview.blocks.truncate(24);
-    let measured = Layout::measure(ui.ctx(), &preview);
+    let measured = Layout::measure_preview(ui.ctx(), doc);
     let scale = rect.width() / measured.size.x;
     let painter = ui.painter().with_clip_rect(rect.shrink(3.0));
     let decorate = |bounds: Rect, style: BoxStyle| {

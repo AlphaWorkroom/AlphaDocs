@@ -461,20 +461,24 @@ fn floating_paragraph(
     paragraph: (Address, Option<String>),
     flow: &mut Flow,
     floats: &[FloatRegion],
-    column: (f32, f32, f32),
+    column: (f32, f32, f32, Option<usize>),
     out: &mut Layout,
 ) {
     let (address, marker) = paragraph;
-    let (left, width, stride) = column;
+    let (left, width, stride, page_limit) = column;
     flow.y += p.before;
     let mut start = 0;
     loop {
         let full = shape_first_row(ctx, p, start, width);
         let height = full.rows[0].size.y.max(p.style.size);
         flow.ensure(height);
-        if !floats
-            .iter()
-            .any(|f| f.page == flow.page && f.column == flow.column && f.rect.bottom() > flow.y)
+        if page_limit.is_some_and(|limit| flow.page >= limit) {
+            return;
+        }
+        if page_limit.is_none()
+            && !floats
+                .iter()
+                .any(|f| f.page == flow.page && f.column == flow.column && f.rect.bottom() > flow.y)
         {
             // Once clear of the float, consume the already-shaped remainder in
             // one pass rather than reshaping it once for every subsequent line.
@@ -632,6 +636,20 @@ impl Layout {
     /// Reuse geometry for unchanged paragraphs. Call `invalidate` when replacing
     /// font definitions; cached rows are measured data and are never painted.
     pub fn measure_cached(ctx: &Context, doc: &Document, cache: &mut MeasurementCache) -> Self {
+        Self::measure_internal(ctx, doc, cache, None)
+    }
+    /// Homepage previews consume the same measured flow, stopping after page one.
+    pub fn measure_preview(ctx: &Context, doc: &Document) -> Self {
+        let mut preview = doc.clone();
+        preview.page.pageless = false;
+        Self::measure_internal(ctx, &preview, &mut MeasurementCache::default(), Some(1))
+    }
+    fn measure_internal(
+        ctx: &Context,
+        doc: &Document,
+        cache: &mut MeasurementCache,
+        page_limit: Option<usize>,
+    ) -> Self {
         cache.begin(ctx, doc);
         let (w, paper_height) = doc.page.size();
         let h = if doc.page.pageless {
@@ -704,7 +722,10 @@ impl Layout {
         };
         let mut number = 0;
         let mut floats: Vec<FloatRegion> = vec![];
-        for (block, b) in doc.blocks.iter().enumerate() {
+        'blocks: for (block, b) in doc.blocks.iter().enumerate() {
+            if page_limit.is_some_and(|limit| flow.page >= limit) {
+                break;
+            }
             match b {
                 Block::Paragraph(p) => {
                     // Adjacent paragraph spacing collapses to the larger value, as
@@ -766,6 +787,7 @@ impl Layout {
                                 left + indent + marker_width,
                                 width,
                                 content + doc.page.column_gap,
+                                page_limit,
                             ),
                             &mut out,
                         );
@@ -823,6 +845,9 @@ impl Layout {
                             );
                         }
                         flow.ensure(height);
+                        if page_limit.is_some_and(|limit| flow.page >= limit) {
+                            break 'blocks;
+                        }
                         let x = left
                             + flow.column as f32 * (content + doc.page.column_gap)
                             + indent
@@ -884,6 +909,9 @@ impl Layout {
                         0.0
                     };
                     flow.ensure(size.y + placement.offset[1].max(0.0) + before);
+                    if page_limit.is_some_and(|limit| flow.page >= limit) {
+                        break 'blocks;
+                    }
                     let column_left = left + flow.column as f32 * (content + doc.page.column_gap);
                     let rect = Rect::from_min_size(
                         pos2(
@@ -933,6 +961,9 @@ impl Layout {
                         flow.y = bottom;
                     }
                     for (ri, cells) in rows.iter().enumerate() {
+                        if page_limit.is_some_and(|limit| flow.page >= limit) {
+                            break 'blocks;
+                        }
                         if cells.is_empty() {
                             continue;
                         }
@@ -967,6 +998,9 @@ impl Layout {
                             .fold(0.0, f32::max)
                             + 12.0;
                         flow.ensure(whole_height.min(flow.bottom - flow.top));
+                        if page_limit.is_some_and(|limit| flow.page >= limit) {
+                            break 'blocks;
+                        }
                         let mut indices = vec![0; cells.len()];
                         let mut offsets = vec![0; cells.len()];
                         // Cells flow independently: paragraph spacing or different fonts in
@@ -1075,13 +1109,16 @@ impl Layout {
                                 break;
                             }
                             flow.next_region();
+                            if page_limit.is_some_and(|limit| flow.page >= limit) {
+                                break 'blocks;
+                            }
                         }
                     }
                     flow.y += 8.0;
                 }
             }
         }
-        out.pages = flow.page + 1;
+        out.pages = page_limit.map_or(flow.page + 1, |limit| (flow.page + 1).min(limit));
         if doc.page.pageless {
             out.size.y = flow.y.max(
                 out.lines
