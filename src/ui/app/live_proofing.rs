@@ -147,6 +147,15 @@ pub(super) fn context_menu(
         if menu(ui, suggestion, "", enabled) {
             if crate::proofing::replace(editor, &issue, suggestion) {
                 corrected = true;
+                if !issue.grammar {
+                    prefs
+                        .autocorrect
+                        .remember(&issue.original, suggestion, false);
+                    #[cfg(not(test))]
+                    if let Err(error) = persistence::save_preferences(prefs) {
+                        *status = format!("Could not save spelling learning: {error}");
+                    }
+                }
             }
             state.context = None;
         }

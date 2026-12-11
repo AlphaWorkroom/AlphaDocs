@@ -420,8 +420,14 @@ impl AlphaDocs {
             self.proof_state = Some(state);
             self.start_proofing(ctx);
         } else if let Some((issue, suggestion)) = replace {
-            if !self.session.viewing {
-                crate::proofing::replace(&mut self.session.editor, &issue, &suggestion);
+            if !self.session.viewing
+                && crate::proofing::replace(&mut self.session.editor, &issue, &suggestion)
+                && !issue.grammar
+            {
+                self.prefs
+                    .autocorrect
+                    .remember(&issue.original, &suggestion, false);
+                self.save_spelling_learning();
             }
             let removed = issue.end - issue.start;
             let inserted = suggestion.chars().count();

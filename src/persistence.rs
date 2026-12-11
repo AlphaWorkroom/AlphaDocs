@@ -8,6 +8,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 mod migration;
+pub mod recovery;
 pub use migration::migrate_previous_installation;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -41,6 +42,8 @@ pub struct Preferences {
     pub accessible_text: bool,
     pub interface_scale: f32,
     pub typing: crate::writing::TypingPreferences,
+    pub autocorrect: crate::autocorrect::Settings,
+    pub recovery_backups: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -66,6 +69,8 @@ impl Default for Preferences {
             accessible_text: true,
             interface_scale: 1.0,
             typing: Default::default(),
+            autocorrect: Default::default(),
+            recovery_backups: true,
         }
     }
 }
@@ -106,7 +111,17 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
             .and_then(|_| f.sync_all())
             .map_err(|e| e.to_string())?;
         drop(f);
-        fs::rename(&tmp, path).map_err(|e| e.to_string())
+        fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            File::open(parent)
+                .and_then(|directory| directory.sync_all())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -127,6 +142,9 @@ pub fn readable_time(seconds: u64) -> String {
         .unwrap_or_else(|| "Unknown date".into())
 }
 pub fn save_document(doc: &Document, path: &Path) -> Result<(), String> {
+    atomic_write(path, &document_bytes(doc)?)
+}
+fn document_bytes(doc: &Document) -> Result<Vec<u8>, String> {
     doc.validate()?;
     // Earlier builds reject version 2, preventing them from silently discarding
     // columns, running text or baseline styles. Version-1 files still load.
@@ -138,7 +156,7 @@ pub fn save_document(doc: &Document, path: &Path) -> Result<(), String> {
             "Document exceeds the 128 MB native file limit; existing file was preserved".into(),
         );
     }
-    atomic_write(path, &bytes)
+    Ok(bytes)
 }
 pub fn load_document(path: &Path) -> Result<Document, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
@@ -173,7 +191,9 @@ pub fn existing_library_path(id: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 pub fn autosave(doc: &Document) -> Result<(), String> {
-    save_document(doc, &library_path(doc))
+    let bytes = document_bytes(doc)?;
+    recovery::checkpoint_bytes(&data_dir(), doc, &bytes)?;
+    atomic_write(&library_path(doc), &bytes)
 }
 pub fn preferences() -> Preferences {
     let mut prefs: Preferences = fs::read(data_dir().join("preferences.json"))
@@ -191,6 +211,7 @@ pub fn preferences() -> Preferences {
         1.0
     };
     prefs.pinned_colours = normalize_pinned_colours(prefs.pinned_colours);
+    prefs.autocorrect.normalize();
     prefs
 }
 
@@ -218,12 +239,18 @@ pub struct Recent {
     pub modified: u64,
 }
 pub fn recent() -> Vec<Recent> {
+    recent_with_cache(&std::collections::HashMap::new())
+}
+pub fn recent_with_cache(loaded: &std::collections::HashMap<PathBuf, Document>) -> Vec<Recent> {
     let mut result = vec![];
     if let Ok(entries) = fs::read_dir(data_dir().join("documents")) {
         for entry in entries.flatten() {
             let path = entry.path();
             if is_native_path(&path)
-                && let Ok(doc) = load_document(&path)
+                && let Ok(doc) = loaded
+                    .get(&path)
+                    .cloned()
+                    .map_or_else(|| load_document(&path), Ok)
             {
                 let modified = entry
                     .metadata()
@@ -287,7 +314,8 @@ pub fn history(doc: &Document) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| is_native_path(p))
         .collect();
-    files.sort_by(|a, b| b.cmp(a));
+    files.extend(recovery::versions(&data_dir(), &doc.id));
+    files.sort_by_key(|path| std::cmp::Reverse(recovery::capture_millis(path).unwrap_or(0)));
     files
 }
 
@@ -295,6 +323,14 @@ pub fn history(doc: &Document) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use crate::model::*;
+    #[test]
+    fn older_preferences_enable_conservative_correction_and_recovery_by_default() {
+        let prefs: Preferences = serde_json::from_str(r#"{"autosave":false}"#).unwrap();
+        assert!(!prefs.autosave);
+        assert!(prefs.recovery_backups);
+        assert!(prefs.autocorrect.enabled && prefs.autocorrect.learn);
+        assert_eq!(prefs.autocorrect.minimum_score, 95);
+    }
     #[test]
     fn saved_pinned_colours_are_deduplicated_and_limited() {
         let mut colours: Vec<_> = (0..30).map(|i| [i, 1, 2]).collect();

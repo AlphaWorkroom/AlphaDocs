@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.17
+
+- Added default-on conservative English spelling correction for completed typed words, with an adjustable 95/100 minimum score. Ambiguous suggestions, valid words, personal dictionary entries, links and mixed-case names remain unchanged.
+- Added local learning from explicitly accepted corrections and undone automatic changes, with independent learning controls and reset in Preferences. Corrections preserve document styles, selection and Undo; stale worker results cannot change a different revision or tab.
+- Added independent background recovery copies about every 10 seconds during editing, including unnamed documents and all content tabs, even with idle autosave disabled. Retains 30 recovery generations per document and exposes them in Version history.
+- Startup restores newer valid recovery copies while retaining pre-recovery files and ignoring trashed documents. Capture timestamps prevent a delayed backup from superseding a newer manual save. Reused validated documents avoid duplicate startup decoding.
+- Added 50,000-, 100,000- and 200,000-word editing, native/DOCX and interrupted-session recovery scenarios.
+
 ## 0.1.16
 
 - Homepage thumbnails measure only the first page and skip offscreen cards; recent word counts are reused instead of scanning whole documents every frame.

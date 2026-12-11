@@ -490,6 +490,26 @@ fn table_formula_direction_cell_selection_and_optional_recalculation_use_real_fr
         let revision = app.session.editor.revision;
         app.dialog = Some(Dialog::Preferences);
         settle(&context, &mut app);
+        let scroll = bounds(&context, "preferences_scroll_bounds");
+        let target = bounds(&context, "table_calculation_preference_bounds");
+        if !scroll.contains(target.center()) {
+            frame(
+                &context,
+                &mut app,
+                vec![
+                    Event::PointerMoved(scroll.center()),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        phase: egui::TouchPhase::Move,
+                        delta: vec2(0.0, scroll.center().y - target.center().y),
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            for _ in 0..20 {
+                frame(&context, &mut app, vec![]);
+            }
+        }
         click(
             &context,
             &mut app,

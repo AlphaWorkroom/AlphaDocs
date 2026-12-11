@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod annotation_tests;
+pub mod autocorrect;
 pub mod clipboard;
 pub mod collaboration;
 pub mod compat;

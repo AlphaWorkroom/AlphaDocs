@@ -43,10 +43,17 @@ pub(crate) fn markers_cancellable(
     check_document(doc, ignored, false, cancelled)
 }
 pub fn suggestions(word: &str) -> Result<Vec<String>, String> {
-    let mut list = vec![];
-    dictionary()?.suggest(&word.replace('’', "'"), &mut list);
+    let mut list = all_suggestions(word)?;
     list.truncate(6);
     Ok(list)
+}
+pub(crate) fn all_suggestions(word: &str) -> Result<Vec<String>, String> {
+    let mut list = vec![];
+    dictionary()?.suggest(&word.replace('’', "'"), &mut list);
+    Ok(list)
+}
+pub(crate) fn correctly_spelled(word: &str) -> bool {
+    dictionary().is_ok_and(|dictionary| dictionary.check(word))
 }
 fn check_document(
     doc: &Document,

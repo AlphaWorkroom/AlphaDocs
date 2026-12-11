@@ -31,7 +31,7 @@ The Windows installer requires .NET Framework 4.8. Downloads include the app, it
 
 ## Features
 
-New in 0.1.16: faster long-document previews, Find/Replace and startup, with long-table stress checks. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [long-document QA results](docs/QA_STAGE39.md).
+New in 0.1.17: conservative automatic spelling correction with local learning, plus background recovery backups while editing. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [recovery and large-document QA](docs/QA_STAGE40.md).
 
 
 ### Multiple documents. One window.

@@ -1,4 +1,5 @@
 mod about;
+mod automatic_spelling;
 #[cfg(test)]
 mod checklist_tests;
 mod checklists;
@@ -26,6 +27,7 @@ mod pointer_gesture;
 mod preferences;
 mod print_screen;
 mod proofing;
+mod recovery_backups;
 mod sharing;
 mod signing_screen;
 mod table_controls;
@@ -196,6 +198,8 @@ pub struct AlphaDocs {
     font_search: String,
     find_focus: bool,
     find_cache: Option<FindCache>,
+    automatic_spelling: automatic_spelling::AutomaticSpelling,
+    recovery_backups: recovery_backups::RecoveryBackups,
     fonts_checked: Option<(String, u64, String, bool, bool)>,
     content_cache: DocumentContentCache,
     recent_word_counts: HashMap<String, usize>,
@@ -251,13 +255,32 @@ impl AlphaDocs {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         let (document_path, update_error_log) = startup_arguments(&args);
         let migration = persistence::migrate_previous_installation();
+        let mut loaded = HashMap::new();
+        let recovery =
+            persistence::recovery::restore_with_cache(&persistence::data_dir(), &mut loaded);
         fonts::install(&cc.egui_ctx);
         let mut app = Self::fresh(
             &cc.egui_ctx,
             persistence::preferences(),
-            persistence::recent(),
+            persistence::recent_with_cache(&loaded),
         );
         app.restore_session();
+        match recovery {
+            Ok(count) if count > 0 => {
+                app.message = format!(
+                    "Recovered {count} document(s) from local recovery backups. Open them from Documents; older copies remain in File → Version history. Pre-recovery files were retained."
+                );
+                app.status = "Recovered unsaved work".into();
+                app.dialog = Some(Dialog::Message);
+            }
+            Err(error) => {
+                app.message = format!(
+                    "Recovery needs attention: {error}. Existing files and recovery copies have been retained."
+                );
+                app.dialog = Some(Dialog::Message);
+            }
+            _ => {}
+        }
         if let Some(path) = document_path {
             app.open_path(path);
         }
@@ -356,6 +379,8 @@ impl AlphaDocs {
             font_search: String::new(),
             find_focus: false,
             find_cache: None,
+            automatic_spelling: Default::default(),
+            recovery_backups: Default::default(),
             fonts_checked: None,
             content_cache: DocumentContentCache::default(),
             recent_word_counts: HashMap::new(),
@@ -897,7 +922,7 @@ impl AlphaDocs {
             }
             Action::Undo => {
                 self.image_effects_preview = None;
-                self.session.editor.undo();
+                self.undo_with_spelling_learning();
             }
             Action::Redo => {
                 self.image_effects_preview = None;
@@ -3619,7 +3644,9 @@ impl AlphaDocs {
         self.session.editor.set_auto_recalculate_tables(
             self.prefs.auto_recalculate_tables && !self.session.viewing,
         );
+        self.poll_automatic_spelling(&ctx);
         self.input(&ctx);
+        self.poll_automatic_spelling(&ctx);
         if self.view_tab_id != self.session.editor.doc.tabs[self.session.editor.doc.active_tab].id {
             self.reset_document_view();
         }
@@ -3659,6 +3686,7 @@ impl AlphaDocs {
             }
         }
         let now = self.autosave_now();
+        self.poll_recovery_backups(&ctx);
         if Self::local_revision_changed(&revision_before_local_ui, &self.autosave_revision()) {
             self.last_local_edit = now;
         }

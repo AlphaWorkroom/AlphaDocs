@@ -1,6 +1,6 @@
 # Editor audit and document compatibility
 
-18 October 2026 · AlphaDocs 0.1.7
+Updated 9 December 2026 · AlphaDocs 0.1.17
 
 This audit checks ordinary writing workflows against the documented capabilities of [Word](https://learn.microsoft.com/en-us/office365/servicedescriptions/office-online-service-description/word-online) and [Google Docs](https://support.google.com/docs/answer/1696711?hl=en). It does not claim full engine or layout parity. Preserve the original source when importing an unfamiliar document and read the import/export notices.
 
@@ -11,9 +11,9 @@ This audit checks ordinary writing workflows against the documented capabilities
 | Unicode editing, selection, clipboard, undo/redo | Implemented; grapheme boundaries and successive native UI frames tested. |
 | Actual installed/bundled font families, sizes, bold/italic/underline/strike, colour/highlight, super/subscript | Implemented; custom wheel/HEX/RGB and up to 24 pinned colours. Each saved swatch now has a visible remove button. |
 | Headings, alignment, indents, line/paragraph spacing, page breaks, columns, widow/keep controls | Implemented with measured pagination; paragraph borders/shading now retained from DOCX. |
-| Bullets, numbering, interactive checklists, links, find/replace, spelling/limited grammar, word count | Implemented; proofing remains English and conservatively scoped. |
+| Bullets, numbering, interactive checklists, links, find/replace, spelling/limited grammar, word count | Implemented; conservative automatic spelling correction is enabled by default (95/100 rule score, adjustable), with local accepted-correction/Undo learning. Proofing remains English and conservatively scoped. |
 | Paper size/orientation, margins, running text, page numbers, PDF/native printing | Implemented subset; printer capabilities/platform support are documented separately. |
-| Multiple files and content tabs, local recovery/autosave, export | Implemented; independent file selection/history retained. |
+| Multiple files and content tabs, local recovery/autosave, export | Implemented; independent selection/history, 30-second idle autosave and separate default-on background recovery about every 10 seconds. Keeps 30 recovery generations per document in Version history; interruption can lose edits since the last completed checkpoint. |
 | Comments, local signatures and live collaboration | Implemented native workflows; standard Word comment threads, certified signatures and tracked changes are separate unsupported features. |
 
 ## Tables

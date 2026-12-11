@@ -1,4 +1,121 @@
 use super::*;
+
+fn manuscript_workload(words: usize) -> Document {
+    let mut doc = Document::new(&format!("Reliability · {words} words"));
+    doc.blocks.clear();
+    let text = "review recorded results verify each action before the next meeting ".repeat(10);
+    for block in 0..words / 100 {
+        if block % 5 == 4 {
+            doc.blocks.push(Block::Table((0..2).map(|_|(0..5).map(|_|Paragraph::from_text("review recorded results verify each action before the next meeting")).collect()).collect()));
+        } else {
+            doc.blocks
+                .push(Block::Paragraph(Paragraph::from_text(text.trim_end())));
+        }
+    }
+    doc
+}
+
+#[test]
+#[ignore = "Bounded 50k–200k-word recovery/UI/interchange stress audit; run separately"]
+fn large_manuscript_recovery_and_editing_probe() {
+    let (ctx, mut app) = editor();
+    app.prefs.check_updates = false;
+    // Keep default spelling, autocorrect and recovery enabled; isolate actual
+    // worker filesystem writes in this unit/frame probe as in every UI test.
+    let profile = std::env::var_os("ALPHADOCS_QA_PROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("alphadocs-manuscript-{}", Document::new("").id))
+        });
+    std::fs::create_dir_all(&profile).unwrap();
+    let mut docs = vec![];
+    for words in [50_000, 100_000, 200_000] {
+        let doc = manuscript_workload(words);
+        assert_eq!(doc.counts().0, words);
+        let start = Instant::now();
+        let path = profile.join("documents").join(format!("{}.adocs", doc.id));
+        persistence::save_document(&doc, &path).unwrap();
+        assert_eq!(persistence::load_document(&path).unwrap(), doc);
+        let native_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        let word = profile.join(format!("{words}.docx"));
+        compat::docx::export(&doc, &word).unwrap();
+        let (imported, _) = compat::docx::import(&word).unwrap();
+        assert_eq!(imported.text(), doc.text());
+        assert_eq!(imported.blocks.len(), doc.blocks.len());
+        let docx_ms = start.elapsed().as_secs_f64() * 1000.0;
+        app.session.editor = crate::engine::Editor::new(doc.clone());
+        app.reset_document_view();
+        let start = Instant::now();
+        image_frame(&ctx, &mut app, vec![]);
+        image_frame(&ctx, &mut app, vec![]);
+        let cold_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let addresses = doc.addresses();
+        for index in [0, addresses.len() / 2, addresses.len() - 1] {
+            app.session.editor.place(
+                Position {
+                    address: addresses[index],
+                    offset: 7,
+                },
+                false,
+            );
+            app.scroll_caret = true;
+            image_frame(&ctx, &mut app, vec![]);
+            ctx.memory_mut(|memory| memory.request_focus(Id::new("document_canvas")));
+            image_frame(&ctx, &mut app, vec![Event::Text("café 😀 ".into())]);
+            assert_ne!(app.session.editor.doc, doc);
+            app.session.editor.undo();
+            assert_eq!(app.session.editor.doc, doc);
+        }
+        // A revision that never reaches idle autosave must survive a crash copy.
+        app.session.editor.insert("Unsaved revision café 😀 ");
+        let changed = app.session.editor.doc.clone();
+        let crash = profile.join(format!("crash-{words}"));
+        let crash_library = crash.join("documents").join(format!("{}.adocs", doc.id));
+        persistence::save_document(&doc, &crash_library).unwrap();
+        persistence::recovery::checkpoint_at(
+            &crash,
+            &changed,
+            std::time::SystemTime::now() + Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(persistence::recovery::restore(&crash).unwrap(), 1);
+        assert_eq!(persistence::load_document(&crash_library).unwrap(), changed);
+        app.session.editor.undo();
+        assert_eq!(app.session.editor.doc, doc);
+        docs.push((doc, path));
+        println!(
+            "MANUSCRIPT words={words} pages={} native_ms={native_ms:.2} docx_ms={docx_ms:.2} cold_frames_ms={cold_ms:.2}",
+            app.layout.as_ref().unwrap().pages
+        );
+    }
+    let mut current = DocumentSession::new(Document::new("Placeholder"), None);
+    let mut tabs = TabStore::default();
+    for (doc, path) in &docs {
+        tabs.open(
+            &mut current,
+            DocumentSession::new(doc.clone(), Some(path.clone())),
+        );
+    }
+    std::fs::write(
+        profile.join("session.json"),
+        serde_json::to_vec(&tabs.manifest(&current, false)).unwrap(),
+    )
+    .unwrap();
+    let prefs = Preferences {
+        check_updates: false,
+        ..Default::default()
+    };
+    std::fs::write(
+        profile.join("preferences.json"),
+        serde_json::to_vec(&prefs).unwrap(),
+    )
+    .unwrap();
+    println!("MANUSCRIPT_PROFILE {}", profile.display());
+    if std::env::var_os("ALPHADOCS_QA_PROFILE").is_none() {
+        std::fs::remove_dir_all(profile).unwrap();
+    }
+}
 #[test]
 fn replacement_caret_scroll_reaches_an_unpainted_first_table_page() {
     let (ctx, mut app) = editor();

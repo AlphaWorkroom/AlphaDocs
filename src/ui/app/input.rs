@@ -185,6 +185,9 @@ impl AlphaDocs {
                 Event::Text(t) if !self.session.viewing => {
                     if self.ime_preedit.is_empty() {
                         self.session.editor.type_text(&t, &self.prefs.typing);
+                        if t.chars().count() <= 32 {
+                            self.completed_word(ctx);
+                        }
                         edited = true;
                     }
                 }
@@ -261,7 +264,7 @@ impl AlphaDocs {
                                 if shift {
                                     self.session.editor.redo();
                                 } else {
-                                    self.session.editor.undo();
+                                    self.undo_with_spelling_learning();
                                 }
                             }
                             Key::Y => self.session.editor.redo(),
@@ -373,10 +376,15 @@ impl AlphaDocs {
                             }
                         }
                         Key::Enter if !cmd => {
+                            let completed = self.session.editor.caret;
+                            let unselected = !self.session.editor.selected();
                             if shift {
                                 self.session.editor.soft_break();
                             } else {
                                 self.session.editor.enter();
+                            }
+                            if unselected {
+                                self.completed_word_at(ctx, completed, false);
                             }
                         }
                         Key::Backspace => {

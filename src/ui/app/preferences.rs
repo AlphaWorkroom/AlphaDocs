@@ -27,7 +27,7 @@ impl AlphaDocs {
         });
         ui.separator();
         ui.add_space(10.0);
-        egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height()-260.0).clamp(240.0,560.0)).show(ui,|ui|{
+        let scroll=egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height()-260.0).clamp(240.0,560.0)).show(ui,|ui|{
             if self.tools.substitutions_tab {
                 checkbox(ui,&mut self.prefs.typing.substitutions,"Automatic substitution",p);
                 ui.label(RichText::new("Replaces whole tokens as you type; Undo restores the keystroke and replacement together. Paste is unchanged. Changes save when you close Preferences.").size(12.0).color(p.muted));
@@ -55,6 +55,34 @@ impl AlphaDocs {
                 });
                 ui.add_space(14.0);
                 Frame::new().fill(p.toolbar).corner_radius(12).inner_margin(14).show(ui,|ui|{
+                    ui.label(RichText::new("Recovery backups").strong().size(16.0));
+                    checkbox(ui,&mut self.prefs.recovery_backups,"Keep recovery backups while editing",p);
+                    ui.label(RichText::new("Every 10 seconds, keeps a local recovery copy even while you type or autosave is off. Retains the last 30 copies per document, including unnamed documents and all tabs. Reopens newer recovery work after an interrupted session. File → Version history shows previous copies.").size(12.0).color(p.muted));
+                    if !self.prefs.recovery_backups { ui.label(RichText::new("Recovery is off. Changes since your last successful save can be lost if the app or computer stops.").size(12.0).color(p.accent)); }
+                });
+                ui.add_space(14.0);
+                Frame::new().fill(p.toolbar).corner_radius(12).inner_margin(14).show(ui,|ui|{
+                    ui.label(RichText::new("Automatic spelling correction · English").strong().size(16.0));
+                    let response=checkbox(ui,&mut self.prefs.autocorrect.enabled,"Automatically correct confident spelling errors",p);
+                    #[cfg(test)] ui.ctx().data_mut(|data|data.insert_temp(Id::new("autocorrect_preference_bounds"),response.rect));
+                    #[cfg(not(test))] let _=response;
+                    ui.add_enabled_ui(self.prefs.autocorrect.enabled,|ui|{
+                        ui.horizontal(|ui|{
+                            ui.label("Minimum confidence score");
+                            Frame::new().stroke(Stroke::new(1.0,p.border)).corner_radius(4).inner_margin(6).show(ui,|ui|{
+                                ui.add(egui::DragValue::new(&mut self.prefs.autocorrect.minimum_score).range(90..=100).suffix(" /100").speed(1));
+                            });
+                        });
+                        checkbox(ui,&mut self.prefs.autocorrect.learn,"Learn from accepted corrections and Undo",p);
+                    });
+                    ui.label(RichText::new("Corrects completed words as you type. Default score: 95/100. Scores are conservative rules, not a measured probability. Ambiguous words stay manual. Learning stays on this computer; accepting the same correction twice teaches it. Undo keeps your spelling and prevents that automatic change again.").size(12.0).color(p.muted));
+                    ui.horizontal(|ui|{
+                        ui.label(format!("{} remembered spelling choices",self.prefs.autocorrect.learned.len()));
+                        if ui.add_enabled(!self.prefs.autocorrect.learned.is_empty(),egui::Button::new("Reset learning")).clicked(){self.prefs.autocorrect.learned.clear();}
+                    });
+                });
+                ui.add_space(14.0);
+                Frame::new().fill(p.toolbar).corner_radius(12).inner_margin(14).show(ui,|ui|{
                     ui.label(RichText::new("Table calculations").strong().size(16.0));
                     let r=checkbox(ui,&mut self.prefs.auto_recalculate_tables,"Automatically recalculate table formulas",p);
                     #[cfg(test)] ui.ctx().data_mut(|d|d.insert_temp(Id::new("table_calculation_preference_bounds"),r.rect));
@@ -72,7 +100,6 @@ impl AlphaDocs {
                 checkbox(ui,&mut self.prefs.typing.detect_links,"Automatically detect http(s) and www links",p);
                 checkbox(ui,&mut self.prefs.typing.detect_lists,"Automatically detect - / * / 1. lists",p);
                 ui.add_enabled(false,egui::Checkbox::new(&mut false,"Enable Markdown")).on_disabled_hover_text("Markdown export is available. Full Markdown typing shortcuts are not implemented.");
-                ui.add_enabled(false,egui::Checkbox::new(&mut false,"Automatically correct spelling")).on_disabled_hover_text("Offline suggestions and right-click corrections are available. Automatic replacement is not enabled.");
                 ui.add_enabled(false,egui::Checkbox::new(&mut false,"Smart Reply suggestions")).on_disabled_hover_text("AlphaDocs does not include a generative writing assistant.");
                 ui.label(RichText::new("Use Insert → Emoji for the complete offline emoji picker.").size(12.0).color(p.muted));
                 ui.add_space(14.0);ui.separator();
@@ -84,6 +111,12 @@ impl AlphaDocs {
                 checkbox(ui,&mut self.prefs.check_updates,"Automatically check GitHub for updates daily",p);
             }
         });
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(Id::new("preferences_scroll_bounds"), scroll.inner_rect)
+        });
+        #[cfg(not(test))]
+        let _ = scroll;
         ui.add_space(18.0);
         ui.with_layout(UiLayout::right_to_left(Align::Center), |ui| {
             if primary(ui, "Done", p, true).clicked() {

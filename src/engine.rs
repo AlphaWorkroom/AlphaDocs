@@ -1128,6 +1128,61 @@ impl Editor {
         }
         result
     }
+    /// Correct a completed word without moving the live selection or losing styles.
+    pub fn correct_word(
+        &mut self,
+        address: Address,
+        range: std::ops::Range<usize>,
+        original: &str,
+        replacement: &str,
+    ) -> bool {
+        let Some(p) = self.doc.paragraph(address) else {
+            return false;
+        };
+        if range.end > p.chars.len()
+            || range.start > range.end
+            || p.snap(range.start) != range.start
+            || p.snap(range.end) != range.end
+            || p.chars[range.clone()]
+                .iter()
+                .map(|c| c.ch)
+                .collect::<String>()
+                != original
+        {
+            return false;
+        }
+        let style = p
+            .chars
+            .get(range.start)
+            .map(|c| c.style.clone())
+            .unwrap_or_else(|| p.style.clone().into());
+        let inserted = replacement.chars().count();
+        let revision = self.revision;
+        self.transaction(|editor| {
+            editor
+                .doc
+                .paragraph_mut(address)
+                .expect("Validated paragraph")
+                .replace_text(
+                    range.clone(),
+                    replacement
+                        .chars()
+                        .map(|ch| StyledChar {
+                            ch,
+                            style: style.clone(),
+                        })
+                        .collect(),
+                );
+            for position in [&mut editor.caret, &mut editor.anchor] {
+                if position.address == address && position.offset >= range.end {
+                    position.offset = position.offset - (range.end - range.start) + inserted;
+                }
+            }
+        });
+        self.clamp();
+        self.sync_style();
+        self.revision != revision
+    }
     pub fn replace_all(&mut self, query: &str, replacement: &str, case: bool) -> usize {
         let matches = self.find(query, case);
         let count = matches.len();

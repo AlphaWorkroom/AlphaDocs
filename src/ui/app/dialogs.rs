@@ -177,7 +177,7 @@ egui::ScrollArea::vertical().max_height(300.0).show(ui,
 |ui|{
 for path in &self.history_files{
 ui.horizontal(|ui|{
-let seconds=path.file_stem().and_then(|s|s.to_str()).and_then(|s|s.parse::<u64>().ok()).unwrap_or(0)/1000;
+let seconds=path.file_stem().and_then(|s|s.to_str()).and_then(|s|s.split('-').next()).and_then(|s|s.parse::<u64>().ok()).unwrap_or(0)/1000;
 ui.label(persistence::readable_time(seconds));
 
 if ui.button("Restore").clicked(){

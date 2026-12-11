@@ -1,9 +1,8 @@
-# AlphaDocs 0.1.16
+# AlphaDocs 0.1.17
 
-- Faster long-document homepage previews: measure the first page, skip offscreen cards and reuse word counts.
-- Startup reuses shared library snapshots when restoring open documents.
-- Find reuses valid results and searches Unicode text with fewer allocations. Replace All batches paragraph edits, preserves one-step Undo and brings the resulting caret into view.
-- Find keeps usable queries when a whole table row or oversized selection is selected.
-- Background spelling checks cancel obsolete work after document changes and stop when disabled.
+- Automatic English spelling correction is on by default, with a conservative adjustable score threshold of 95/100. Local learning remembers accepted corrections and Undo; Preferences includes off, learning and reset controls.
+- Background recovery keeps the last 30 local copies per document, about every 10 seconds while editing, including unnamed documents and every content tab. Recovery works independently of 30-second idle autosave.
+- Startup recovers newer valid copies after an interruption. Version history includes previous recovery copies. Older or corrupt pre-recovery files are retained, and trashed documents stay in trash.
+- Delayed background copies cannot replace a newer manual save. Startup reuses validated document snapshots.
 
-Validation includes 25 synthetic documents with 500 pages and 2,500 table cells each, last-cell editing/Undo and a large native/DOCX round trip. See [QA results and limitations](https://github.com/AlphaWorkroom/AlphaDocs/blob/main/docs/QA_STAGE39.md).
+Recovery protects completed checkpoints; edits made since the last checkpoint can still be lost during a sudden interruption. See [large-document and recovery QA](https://github.com/AlphaWorkroom/AlphaDocs/blob/main/docs/QA_STAGE40.md) for tested scenarios and limits.
