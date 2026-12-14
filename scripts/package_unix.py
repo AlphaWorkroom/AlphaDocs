@@ -81,7 +81,7 @@ elif sys.platform == "linux":
     shutil.copyfile(root / "assets/alphadocs-icon.png", icon)
     control = package / "DEBIAN"
     control.mkdir(exist_ok=True)
-    (control / "control").write_text(f"Package: alphadocs\nVersion: {version}\nArchitecture: amd64\nMaintainer: Alpha Workroom\nSection: editors\nPriority: optional\nDepends: libc6 (>= 2.35), libgcc-s1, libstdc++6, libasound2, libfontconfig1, libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1\nRecommends: xdg-desktop-portal, xdg-desktop-portal-gtk\nHomepage: https://github.com/AlphaWorkroom/AlphaDocs\nDescription: Offline native document editor by Alpha Workroom\n", encoding="utf-8")
+    (control / "control").write_text(f"Package: alphadocs\nVersion: {version}\nArchitecture: amd64\nMaintainer: Alpha Workroom\nSection: editors\nPriority: optional\nDepends: libc6 (>= 2.35), libgcc-s1, libstdc++6, libasound2, libfontconfig1, libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1\nRecommends: cups-client, xdg-desktop-portal, xdg-desktop-portal-gtk\nHomepage: https://github.com/AlphaWorkroom/AlphaDocs\nDescription: Offline native document editor by Alpha Workroom\n", encoding="utf-8")
     deb = out / "AlphaDocs-Linux-x86_64.deb"
     subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(package), str(deb)], check=True)
     outputs.append(deb)

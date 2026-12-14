@@ -7,6 +7,7 @@ pub mod compat;
 pub mod editable_objects;
 pub mod engine;
 pub mod fonts;
+mod grammar;
 pub mod image_edit;
 pub mod layout;
 mod legacy;

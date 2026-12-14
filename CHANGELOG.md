@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.18
+
+- Preview print pages and save a PDF on Windows, macOS and Linux. Output starts with the document’s paper size and orientation. Changing preview pages reuses the prepared PDF.
+- Added CUPS printer discovery and submission on macOS and Linux, with paper, colour and duplex options when reported by the queue.
+- Added Edit → Autocorrect all for offline English spelling and grammar review in the current document tab. Review suggestions in paragraphs and table cells, apply selected corrections together and reverse them with one Undo.
+
 ## 0.1.17
 
 - Added default-on conservative English spelling correction for completed typed words, with an adjustable 95/100 minimum score. Ambiguous suggestions, valid words, personal dictionary entries, links and mixed-case names remain unchanged.

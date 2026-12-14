@@ -137,6 +137,15 @@ pub fn export(doc: &Document, layout: &Layout, path: &Path) -> Result<(), String
 
 /// Encode the same measured layout used by the canvas, without doing file I/O.
 pub fn encode(doc: &Document, layout: &Layout) -> Result<Vec<u8>, String> {
+    let pdf = build(doc, layout)?;
+    let bytes = pdf.save(&PdfSaveOptions::default(), &mut Vec::new());
+    if bytes.is_empty() {
+        return Err("PDF encoder produced no data".into());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn build(doc: &Document, layout: &Layout) -> Result<PdfDocument, String> {
     if doc.page.pageless {
         return Err("Measure a paged document copy before PDF export or printing".into());
     }
@@ -501,11 +510,7 @@ pub fn encode(doc: &Document, layout: &Layout) -> Result<Vec<u8>, String> {
         pages.push(PdfPage::new(Mm(w * 25.4 / 72.0), Mm(h * 25.4 / 72.0), ops));
     }
     pdf.with_pages(pages);
-    let bytes = pdf.save(&PdfSaveOptions::default(), &mut warnings);
-    if bytes.is_empty() {
-        return Err("PDF encoder produced no data".into());
-    }
-    Ok(bytes)
+    Ok(pdf)
 }
 
 #[cfg(test)]

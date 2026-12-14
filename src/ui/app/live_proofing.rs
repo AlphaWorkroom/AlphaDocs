@@ -36,6 +36,12 @@ pub(super) struct LiveProof {
     pub context: Option<Issue>,
 }
 impl LiveProof {
+    pub(super) fn ignored_words<'a>(&'a self, id: &'a str) -> impl Iterator<Item = String> + 'a {
+        self.ignored
+            .iter()
+            .filter(move |(doc, _)| doc == id)
+            .map(|(_, word)| word.clone())
+    }
     pub fn current(&self, editor: &Editor) -> Arc<Vec<Issue>> {
         if self.source.as_ref() == Some(&source(editor)) {
             self.issues.clone()

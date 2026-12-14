@@ -28,4 +28,4 @@ Only a newer stable semantic version is offered. Drafts, prereleases, older vers
 
 ## Platform scope
 
-Windows printer discovery, capability controls and spool submission are implemented. Other platforms retain Save as PDF preparation; native printer backends remain outstanding. Fonts, dialogs and desktop integration depend on the OS. Automated build/self-check/installer tests do not replace visual QA on every desktop.
+Print preview and Save as PDF work without a printer. Windows uses the native print system. On macOS and Linux, configure a system print queue and ensure the [CUPS command-line tools](https://www.cups.org/doc/options.html) are available (cups-client on Debian/Ubuntu). Printer options depend on what the queue reports. A printer that reports no recognised paper sizes cannot be selected for output. Fonts, dialogs and desktop integration depend on the OS. Automated build/self-check/installer tests do not replace visual QA on every desktop.

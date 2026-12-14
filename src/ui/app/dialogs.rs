@@ -10,6 +10,10 @@ impl AlphaDocs {
             self.find_window(ctx);
             return;
         }
+        if matches!(dialog, Dialog::Grammar) {
+            self.grammar_dialog(ctx);
+            return;
+        }
         if matches!(dialog, Dialog::Print) {
             self.print_screen(ctx);
             return;
@@ -279,7 +283,7 @@ close=true;
 }
 ,
 
-        Dialog::Print=>{},
+        Dialog::Print|Dialog::Grammar=>{},
 
         Dialog::Delete=>{
 ui.label(RichText::new("Move to trash?").size(24.0));

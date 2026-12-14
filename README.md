@@ -31,7 +31,7 @@ The Windows installer requires .NET Framework 4.8. Downloads include the app, it
 
 ## Features
 
-New in 0.1.17: conservative automatic spelling correction with local learning, plus background recovery backups while editing. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [recovery and large-document QA](docs/QA_STAGE40.md).
+New in 0.1.18 — Preview and print on Windows, macOS and Linux, or save the preview as a PDF. **Edit → Autocorrect all** reviews spelling and grammar in the active tab. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [recovery and large-document QA](docs/QA_STAGE40.md).
 
 
 ### Multiple documents. One window.
@@ -86,7 +86,8 @@ Write and edit completely offline, without relying on cloud services, an account
 - Text/image comments, replies, local reactions and emoji insertion.
 - Light/dark/system appearance, feature search and keyboard shortcuts.
 - Native `.adocs`, DOCX and plain-text opening; `.adocs`, DOCX, PDF, ODT, TXT, RTF, zipped HTML, EPUB and Markdown downloads.
-- Native Windows printing with driver capabilities and preview; PDF preparation on other platforms.
+- **File → Print preview and print** on Windows, macOS and Linux. Preview all tabs, set paper, range and scale, then save a PDF or choose a printer. macOS and Linux use CUPS for physical printers (install cups-client on Debian/Ubuntu). PDF output works without CUPS.
+- **Edit → Autocorrect all** reviews English spelling and grammar offline in the active tab, including table cells. Choose which fixes to apply and undo them in one step. The checker uses rules and can miss errors or suggest an incorrect change.
 - Optional encrypted direct-peer sharing on a LAN/VPN, without an AlphaDocs account or hosted backend. [Read the collaboration scope](docs/COLLABORATION.md).
 
 [Full changelog](CHANGELOG.md) · [Writing tools and online-service limits](docs/WRITING_TOOLS.md).
@@ -97,7 +98,7 @@ Document editing needs no connection. Public GitHub update checks are enabled by
 
 AlphaDocs is a native Rust desktop application, with no Electron, embedded browser or web editor. Its own measured layout is shared by the canvas and PDF export.
 
-DOCX/HTML interchange supports a documented subset, rather than every Word/browser layout. Rotation, true inline image atoms, merged/nested tables, tracked changes, broad language analysis and macOS/Linux native printer backends are not implemented. Additional export formats do not imply corresponding import support. TXT omits formatting/pictures; web/EPUB reflow, and Markdown uses a companion picture folder. Interfaces and fonts can vary between operating systems.
+DOCX/HTML interchange supports a documented subset, rather than every Word/browser layout. Rotation, true inline image atoms, merged/nested tables, tracked changes and broad language analysis are not implemented. Additional export formats do not imply corresponding import support. TXT omits formatting/pictures; web/EPUB reflow, and Markdown uses a companion picture folder. Interfaces and fonts can vary between operating systems.
 
 Release CI builds and tests native installers for each listed platform. Windows has visual interaction QA; automated cross-platform checks are not a claim of identical rendering on every device.
 

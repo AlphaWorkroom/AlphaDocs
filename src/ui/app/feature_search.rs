@@ -116,6 +116,11 @@ fn commands() -> Vec<(&'static str, &'static str, Command)> {
             "File · Double-click an open-file tab",
             A(Action::Rename),
         ),
+        (
+            "Autocorrect all",
+            "Edit · Spelling and grammar in this tab",
+            A(Action::AutocorrectAll),
+        ),
         ("Find and replace", "Edit · Ctrl+H", A(Action::Find)),
         ("Undo", "Edit · Ctrl+Z", A(Action::Undo)),
         ("Redo", "Edit · Ctrl+Shift+Z", A(Action::Redo)),
@@ -231,8 +236,8 @@ fn commands() -> Vec<(&'static str, &'static str, Command)> {
             A(Action::Export(compat::export::Format::Markdown)),
         ),
         (
-            "Print: printers, paper, scale and preview",
-            "File · Native Windows printing and Save as PDF",
+            "Print preview, paper and scale",
+            "File · System printers and Save as PDF",
             A(Action::Print),
         ),
         (

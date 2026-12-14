@@ -12,6 +12,7 @@ mod editable_object_ui;
 mod emoji_picker;
 mod exporting;
 mod feature_search;
+mod grammar_review;
 mod help;
 mod homepage;
 mod image_controls;
@@ -80,6 +81,7 @@ enum Dialog {
     TableFormula,
     EditableObject,
     Print,
+    Grammar,
     Share,
     Delete,
     Message,
@@ -118,6 +120,7 @@ enum Action {
     ExportDocx,
     Export(compat::export::Format),
     Print,
+    AutocorrectAll,
     Proofing,
     Share,
     Preferences,
@@ -220,6 +223,7 @@ pub struct AlphaDocs {
     title_draft: String,
     rename_focus: bool,
     tab_rename_focus: bool,
+    grammar_review: Option<grammar_review::Review>,
     print_state: Option<print_screen::PrintState>,
     proof_state: Option<proofing::ProofState>,
     live_proof: live_proofing::LiveProof,
@@ -400,6 +404,7 @@ impl AlphaDocs {
             title_draft: String::new(),
             rename_focus: false,
             tab_rename_focus: false,
+            grammar_review: None,
             print_state: None,
             proof_state: None,
             live_proof: Default::default(),
@@ -535,6 +540,8 @@ impl AlphaDocs {
         self.last_autosave = now;
     }
     fn reset_document_view(&mut self) {
+        self.grammar_review = None;
+        self.print_state = None;
         self.find_cache = None;
         self.proof_state = None;
         self.measurement_cache.invalidate();
@@ -847,6 +854,7 @@ impl AlphaDocs {
                 a,
                 Action::Undo
                     | Action::Redo
+                    | Action::AutocorrectAll
                     | Action::Cut
                     | Action::Paste
                     | Action::Table(..)
@@ -1050,6 +1058,7 @@ impl AlphaDocs {
                 }
             }
             Action::Export(format) => self.export_format(format, ctx),
+            Action::AutocorrectAll => self.start_grammar_review(ctx),
             Action::Print => self.start_print(ctx),
             Action::Proofing => self.start_proofing(ctx),
             Action::Preferences => self.dialog = Some(Dialog::Preferences),
@@ -1279,7 +1288,7 @@ impl AlphaDocs {
                     ("Version history", "", Action::History),
                     ("Move to trash…", "", Action::Delete),
                     ("Page setup", "", Action::Page),
-                    ("Print…", "Ctrl+P", Action::Print),
+                    ("Print preview and print…", "Ctrl+P", Action::Print),
                     ("Back to documents", "", Action::Home),
                 ] {
                     if menu(ui, label, key, true) {
@@ -1316,6 +1325,14 @@ impl AlphaDocs {
                     }
                 }
                 ui.separator();
+                if menu(
+                    ui,
+                    "Autocorrect all…",
+                    "",
+                    !self.session.viewing && self.session.editor.collaboration_writable(),
+                ) {
+                    self.queue(Action::AutocorrectAll);
+                }
                 if menu(ui, "Find and replace", "Ctrl+H", true) {
                     self.queue(Action::Find);
                 }
@@ -3948,7 +3965,7 @@ fn menu_width(ui: &mut Ui, label: &str, shortcut: &str, enabled: bool, width: f3
         Some(Icon::Folder)
     } else if label.contains("Save") {
         Some(Icon::Save)
-    } else if label.contains("Spelling") {
+    } else if label.contains("Spelling") || label.starts_with("Autocorrect") {
         Some(Icon::Proofing)
     } else if label.contains("Find") {
         Some(Icon::FindReplace)

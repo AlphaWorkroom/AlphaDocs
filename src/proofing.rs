@@ -171,11 +171,17 @@ fn check_document(
                 }
                 if gap.chars().all(char::is_whitespace) {
                     let replacement =
-                        match (prev.to_lowercase().as_str(), word.to_lowercase().as_str()) {
+                        match (prev.to_lowercase().as_str(), normal.to_lowercase().as_str()) {
                             ("he" | "she" | "it", "are") => Some("is"),
                             ("i", "is" | "are") => Some("am"),
                             ("we" | "they" | "you", "is") => Some("are"),
                             ("he" | "she" | "it", "have") => Some("has"),
+                            ("i" | "we" | "they" | "you", "has") => Some("have"),
+                            ("he" | "she" | "it", "do") => Some("does"),
+                            ("i" | "we" | "they" | "you", "does") => Some("do"),
+                            ("he" | "she" | "it", "don't") => Some("doesn't"),
+                            ("i" | "we" | "they" | "you", "doesn't") => Some("don't"),
+                            ("we" | "they" | "you", "was") => Some("were"),
                             _ => None,
                         };
                     if let Some(replacement) = replacement {
@@ -185,7 +191,11 @@ fn check_document(
                             end,
                             original: word.into(),
                             message: "Check subject–verb agreement",
-                            suggestions: vec![replacement.into()],
+                            suggestions: vec![if word.contains('’') {
+                                replacement.replace('\'', "’")
+                            } else {
+                                replacement.into()
+                            }],
                             grammar: true,
                         });
                     }
@@ -238,7 +248,7 @@ fn check_document(
     Ok(issues)
 }
 /// Byte spans are used only for lexical exclusion; issue positions remain scalars.
-fn network_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn network_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut offset = 0;
     for part in text.split_inclusive(char::is_whitespace) {

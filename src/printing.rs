@@ -161,8 +161,17 @@ pub fn page_range(text: &str, total: usize) -> Result<Vec<usize>, String> {
 }
 /// Impose measured document pages onto output sheets. Preview and spool use these exact bytes.
 pub fn prepare_pdf(source: &[u8], settings: &Settings, area: Area) -> Result<Vec<u8>, String> {
-    let mut pdf = PdfDocument::parse(source, &PdfParseOptions::default(), &mut Vec::new())
+    let pdf = PdfDocument::parse(source, &PdfParseOptions::default(), &mut Vec::new())
         .map_err(|e| format!("Could not prepare print pages: {e}"))?;
+    impose(&pdf, settings, area)
+}
+
+/// Use the original resources without re-parsing and subsetting fonts twice.
+pub(crate) fn impose(
+    pdf: &PdfDocument,
+    settings: &Settings,
+    area: Area,
+) -> Result<Vec<u8>, String> {
     let indices = page_range(&settings.range, pdf.pages.len())?;
     let paper = settings.output_size();
     let mut pages = Vec::with_capacity(indices.len());
@@ -226,74 +235,79 @@ pub fn prepare_pdf(source: &[u8], settings: &Settings, area: Area) -> Result<Vec
             ops,
         ));
     }
-    pdf.pages = pages;
-    Ok(pdf.save(&PdfSaveOptions::default(), &mut Vec::new()))
+    let output = PdfDocument {
+        metadata: pdf.metadata.clone(),
+        resources: pdf.resources.clone(),
+        pages,
+        ..Default::default()
+    };
+    let bytes = output.save(&PdfSaveOptions::default(), &mut Vec::new());
+    if bytes.is_empty() {
+        return Err("Could not create print PDF".into());
+    }
+    Ok(bytes)
 }
 
-pub fn discover() -> Result<Vec<Printer>, String> {
-    #[cfg(windows)]
-    {
-        windows_backend::discover()
-    }
-    #[cfg(not(windows))]
-    {
-        Err("Native printer discovery is not implemented on this platform yet. Save the prepared PDF to print with your system tools.".into())
-    }
-}
-pub fn capabilities(printer: &str) -> Result<Capabilities, String> {
-    #[cfg(windows)]
-    {
-        windows_backend::capabilities(printer)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = printer;
-        Err("Native printer capabilities are not available on this platform yet".into())
-    }
-}
+#[cfg(any(not(windows), test))]
+mod cups;
+#[cfg(not(windows))]
+pub use cups::{capabilities, discover, render_preview, submit, validate};
+#[cfg(windows)]
+pub use windows_backend::{capabilities, discover, render_preview, submit, validate};
+
 #[derive(Clone, Debug)]
 pub struct Validated {
     pub ticket: Vec<u8>,
     pub area: Option<Area>,
     pub monochrome: Option<bool>,
 }
-pub fn validate(printer: &str, settings: &Settings) -> Result<Validated, String> {
-    #[cfg(windows)]
-    {
-        windows_backend::validate(printer, settings)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (printer, settings);
-        Err("Native job submission is not implemented on this platform yet".into())
-    }
-}
-pub fn submit(printer: &str, path: &std::path::Path, ticket: Vec<u8>) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        windows_backend::submit(printer, path, ticket)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (printer, path, ticket);
-        Err("Native job submission is not implemented on this platform yet".into())
-    }
-}
-pub fn render_preview(bytes: &[u8], page: usize) -> Result<Vec<u8>, String> {
-    #[cfg(windows)]
-    {
-        windows_backend::render_preview(bytes, page)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (bytes, page);
-        Err("Print PDF preview rendering is not implemented on this platform yet".into())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn print_text_from_second_tab_is_visible_in_prepared_pdf() {
+        use crate::{
+            compat,
+            engine::Editor,
+            fonts,
+            layout::Layout,
+            model::{Document, Paper},
+        };
+        let mut e = Editor::new(Document::new("Preview test"));
+        e.add_tab();
+        e.insert("Only the second tab has text. The quick brown fox.");
+        e.doc.page.paper = Paper::A5;
+        e.doc.page.landscape = true;
+        let doc = e.doc.flattened();
+        let ctx = eframe::egui::Context::default();
+        fonts::install(&ctx);
+        let mut pdf = None;
+        let mut frame = ctx.run_ui(Default::default(), |_| {
+            pdf = Some(compat::pdf::build(&doc, &Layout::measure(&ctx, &doc)).unwrap());
+        });
+        frame.textures_delta.clear();
+        let pdf = pdf.unwrap();
+        assert_eq!(pdf.pages.len(), 2);
+        let settings = Settings {
+            paper: Paper::A5.size().into(),
+            landscape: true,
+            range: "2".into(),
+            ..Default::default()
+        };
+        let bytes = impose(&pdf, &settings, Area::full(settings.output_size())).unwrap();
+        let visible = |png: Vec<u8>| {
+            let img = image::load_from_memory(&png).unwrap().to_luma8();
+            assert!(img.width() > img.height());
+            assert!(
+                img.pixels().filter(|pixel| pixel[0] < 160).count() > 100,
+                "blank preview"
+            );
+        };
+        visible(cups::render_preview(&bytes, 0).unwrap());
+        assert!(cups::render_preview(&bytes, 1).is_err());
+        #[cfg(windows)]
+        visible(render_preview(&bytes, 0).unwrap());
+    }
     #[test]
     fn ranges_validate_and_deduplicate() {
         assert_eq!(page_range("2-4, 1, 3", 5).unwrap(), [0, 1, 2, 3]);

@@ -3,20 +3,22 @@ use crate::printing::{self, Area, Capabilities, Scale, Settings, Validated};
 use std::sync::{Arc, mpsc};
 
 enum Event {
-    Source(Result<Vec<u8>, String>),
+    Source(Result<Arc<printpdf::PdfDocument>, String>),
     Printers(Result<Vec<printing::Printer>, String>),
     Capabilities(u64, Result<Capabilities, String>),
     Preview(u64, Result<Prepared, String>),
     Submitted(Result<(), String>),
 }
 struct Prepared {
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
     image: Result<Vec<u8>, String>,
     validated: Option<Validated>,
     area: Area,
 }
 pub(super) struct PrintState {
-    source: Option<Arc<Vec<u8>>>,
+    source: Option<Arc<printpdf::PdfDocument>>,
+    paper: Paper,
+    landscape: bool,
     pages: usize,
     title: String,
     printers: Vec<printing::Printer>,
@@ -46,9 +48,15 @@ pub(super) struct PrintState {
 impl PrintState {
     fn new(document: Document, layout: Layout) -> Self {
         let mut state = Self::empty(document.title.clone(), layout.pages);
+        state.paper = document.page.paper;
+        state.landscape = document.page.landscape;
+        state.settings.paper = state.paper.size().into();
+        state.settings.landscape = state.landscape;
         let sender = state.tx.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(Event::Source(compat::pdf::encode(&document, &layout)));
+            let _ = sender.send(Event::Source(
+                compat::pdf::build(&document, &layout).map(Arc::new),
+            ));
         });
         state.discover();
         state
@@ -57,6 +65,8 @@ impl PrintState {
         let (tx, rx) = mpsc::channel();
         Self {
             source: None,
+            paper: Paper::A4,
+            landscape: false,
             pages,
             title,
             printers: vec![],
@@ -103,6 +113,8 @@ impl PrintState {
         self.choices.clear();
         self.settings = Settings {
             range: self.settings.range.clone(),
+            paper: self.paper.size().into(),
+            landscape: self.landscape,
             scale: self.settings.scale,
             ..Default::default()
         };
@@ -124,6 +136,12 @@ impl PrintState {
         self.error = None;
         self.preview_error = None;
         self.completion = None;
+    }
+    fn turn_page(&mut self, page: usize) {
+        self.preview_page = page;
+        self.revision += 1;
+        self.preview = None;
+        self.preview_error = None;
     }
     fn selected_pages(&self) -> Result<Vec<usize>, String> {
         printing::page_range(&self.settings.range, self.pages)
@@ -148,7 +166,7 @@ impl PrintState {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Source(result) => match result {
-                    Ok(bytes) => self.source = Some(Arc::new(bytes)),
+                    Ok(pdf) => self.source = Some(pdf),
                     Err(e) => self.error = Some(e),
                 },
                 Event::Printers(result) => {
@@ -169,8 +187,8 @@ impl PrintState {
                                 .media
                                 .iter()
                                 .position(|m| {
-                                    (m.size[0] - 595.28).abs() < 1.0
-                                        && (m.size[1] - 841.89).abs() < 1.0
+                                    (m.size[0] - self.settings.paper[0]).abs() < 1.0
+                                        && (m.size[1] - self.settings.paper[1]).abs() < 1.0
                                 })
                                 .unwrap_or(0);
                             self.choices = caps
@@ -180,13 +198,23 @@ impl PrintState {
                                     if f.label == "Orientation" {
                                         f.options
                                             .iter()
-                                            .position(|o| o.landscape == Some(false))
+                                            .position(|o| {
+                                                o.landscape == Some(self.settings.landscape)
+                                            })
                                             .or(Some(0))
                                     } else {
                                         None
                                     }
                                 })
                                 .collect();
+                            self.settings.landscape = caps
+                                .features
+                                .iter()
+                                .zip(&self.choices)
+                                .find(|(f, _)| f.label == "Orientation")
+                                .and_then(|(f, c)| f.options.get((*c)?))
+                                .and_then(|o| o.landscape)
+                                .unwrap_or(false);
                             self.caps = Some(caps);
                         }
                         Err(e) => self.error = Some(e),
@@ -228,22 +256,21 @@ impl PrintState {
                 Event::Submitted(result) => {
                     self.submitting = false;
                     match result {
-                        Ok(()) => {
-                            self.completion = Some("Job handed to the Windows print system".into())
-                        }
+                        Ok(()) => self.completion = Some("Sent to the system print queue".into()),
                         Err(e) => self.error = Some(e),
                     }
                 }
             }
         }
         if self.source.is_some()
-            && self.prepared.is_none()
+            && self.preview.is_none()
+            && self.preview_error.is_none()
             && self.error.is_none()
             && !self.in_flight
             && !self.caps_loading
             && (self.destination.is_none()
                 || self.caps.as_ref().is_some_and(|c| !c.media.is_empty()))
-            && self.changed.elapsed() > Duration::from_millis(180)
+            && (self.prepared.is_some() || self.changed.elapsed() > Duration::from_millis(180))
         {
             let indices = match self.selected_pages() {
                 Ok(v) => v,
@@ -259,18 +286,27 @@ impl PrintState {
             let sender = self.tx.clone();
             let key = self.revision;
             let page = self.preview_page;
+            let existing = self
+                .prepared
+                .as_ref()
+                .map(|p| (p.validated.clone(), p.area, p.bytes.clone()));
             self.in_flight = true;
             std::thread::spawn(move || {
                 let result = (|| {
-                    let validated = destination
-                        .as_deref()
-                        .map(|name| printing::validate(name, &settings))
-                        .transpose()?;
-                    let area = validated
-                        .as_ref()
-                        .and_then(|v| v.area)
-                        .unwrap_or_else(|| Area::full(settings.output_size()));
-                    let bytes = printing::prepare_pdf(&source, &settings, area)?;
+                    let (validated, area, bytes) = if let Some(prepared) = existing {
+                        prepared
+                    } else {
+                        let validated = destination
+                            .as_deref()
+                            .map(|name| printing::validate(name, &settings))
+                            .transpose()?;
+                        let area = validated
+                            .as_ref()
+                            .and_then(|v| v.area)
+                            .unwrap_or_else(|| Area::full(settings.output_size()));
+                        let bytes = printing::impose(&source, &settings, area)?;
+                        (validated, area, Arc::new(bytes))
+                    };
                     let image = printing::render_preview(&bytes, page).and_then(|png| {
                         if validated
                             .as_ref()
@@ -302,7 +338,7 @@ impl PrintState {
             || self.caps_loading
             || self.in_flight
             || self.submitting
-            || self.prepared.is_none()
+            || (self.prepared.is_none() && self.error.is_none())
         {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -346,7 +382,6 @@ impl PrintState {
 }
 impl AlphaDocs {
     pub(super) fn start_print(&mut self, ctx: &Context) {
-        self.ensure_layout(ctx);
         let document = self.session.editor.doc.flattened();
         let layout = Layout::measure(ctx, &document);
         self.print_state = Some(PrintState::new(document, layout));
@@ -370,7 +405,7 @@ impl AlphaDocs {
                 ui.label(RichText::new("Print").size(24.0));
                 ui.with_layout(UiLayout::right_to_left(Align::Center),|ui|{if icons::button(ui,Icon::Close,"Close print preview",false,true).clicked(){close=true;}});
             });
-            ui.add_space(4.0);ui.label(RichText::new(&state.title).color(p.muted));ui.add_space(18.0);
+            ui.add_space(4.0);ui.add(egui::Label::new(RichText::new(&state.title).color(p.muted)).truncate());ui.add_space(18.0);
             let before=state.settings.clone();let before_media=state.media;let before_choices=state.choices.clone();
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(vec2(300.0,height),UiLayout::top_down(Align::Min),|ui| {
@@ -406,8 +441,10 @@ impl AlphaDocs {
                         section(ui,"Paper size",p);
                         if state.caps_loading {ui.horizontal(|ui|{ui.spinner();ui.label("Reading printer settings…");});}
                         else if state.destination.is_none() {
-                            egui::ComboBox::from_id_salt("pdf_paper").width(274.0).selected_text(paper_label(state.settings.paper)).show_ui(ui,|ui|{
-                                for (label,size) in [("A4",[595.28,841.89]),("Letter",[612.0,792.0]),("Legal",[612.0,1008.0]),("A3",[841.89,1190.55])] {ui.selectable_value(&mut state.settings.paper,size,label);}
+                            egui::ComboBox::from_id_salt("pdf_paper").width(274.0).selected_text(Paper::from_size(state.settings.paper[0],state.settings.paper[1]).label()).show_ui(ui,|ui|{
+                                for paper in Paper::STANDARD.into_iter().chain(Some(state.paper).filter(|p| matches!(p, Paper::Custom{..}))) {
+                                    ui.selectable_value(&mut state.settings.paper,paper.size().into(),paper.label());
+                                }
                             });
                             ui.horizontal(|ui|{ui.selectable_value(&mut state.settings.landscape,false,"Portrait");ui.selectable_value(&mut state.settings.landscape,true,"Landscape");});
                         } else if let Some(caps)=&state.caps {
@@ -443,9 +480,9 @@ impl AlphaDocs {
                         ui.label(RichText::new("Preview").strong());
                         let count=state.selected_pages().map_or(0,|v|v.len());
                         ui.with_layout(UiLayout::right_to_left(Align::Center),|ui|{
-                            if ui.add_enabled(state.preview_page+1<count,egui::Button::new("›")).clicked(){state.preview_page+=1;state.invalidate();}
+                            if ui.add_enabled(state.preview_page+1<count,egui::Button::new("›")).clicked(){state.turn_page(state.preview_page+1);}
                             ui.label(format!("{} / {}",if count==0 {0} else {state.preview_page+1},count));
-                            if ui.add_enabled(state.preview_page>0,egui::Button::new("‹")).clicked(){state.preview_page-=1;state.invalidate();}
+                            if ui.add_enabled(state.preview_page>0,egui::Button::new("‹")).clicked(){state.turn_page(state.preview_page-1);}
                         });
                     });
                     ui.add_space(12.0);
@@ -484,7 +521,7 @@ impl AlphaDocs {
             ui.horizontal(|ui| {
                 if state.submitting {ui.spinner();ui.label("Submitting print job…");}
                 ui.with_layout(UiLayout::right_to_left(Align::Center),|ui|{
-                    let ready=state.prepared.is_some() && state.error.is_none() && !state.submitting;
+                    let ready=state.prepared.is_some() && state.error.is_none() && !state.submitting && !state.in_flight;
                     if primary(ui,if state.destination.is_some(){"Print"}else{"Save PDF"},p,ready).clicked(){if state.destination.is_some(){submit=true;}else{save=true;}}
                     if ui.button(if state.submitting {"Close"} else {"Cancel"}).clicked(){close=true;}
                 });
@@ -585,16 +622,6 @@ fn driver_features(ui: &mut Ui, state: &mut PrintState, p: Palette, more: bool) 
         }
     }
 }
-fn paper_label(size: [f32; 2]) -> &'static str {
-    if (size[0] - 612.0).abs() < 1.0 {
-        if size[1] > 900.0 { "Legal" } else { "Letter" }
-    } else if size[0] > 800.0 {
-        "A3"
-    } else {
-        "A4"
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

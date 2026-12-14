@@ -69,6 +69,17 @@ fn word(text: &str) -> bool {
     (3..=32).contains(&text.len()) && text.bytes().all(|c| c.is_ascii_alphabetic())
 }
 pub fn candidate(original: &str, settings: &Settings, personal: &[String]) -> Option<(String, u8)> {
+    candidate_with_suggestions(original, settings, personal, |word| {
+        crate::proofing::all_suggestions(word).ok()
+    })
+}
+
+pub(crate) fn candidate_with_suggestions(
+    original: &str,
+    settings: &Settings,
+    personal: &[String],
+    suggestions: impl FnOnce(&str) -> Option<Vec<String>>,
+) -> Option<(String, u8)> {
     if !settings.enabled
         || !word(original)
         || personal.iter().any(|w| w.eq_ignore_ascii_case(original))
@@ -130,7 +141,7 @@ pub fn candidate(original: &str, settings: &Settings, personal: &[String]) -> Op
             if lower.len() < 5 || original != lower {
                 return None;
             }
-            let candidates = crate::proofing::all_suggestions(&lower).ok()?;
+            let candidates = suggestions(&lower)?;
             if candidates.len() > 128 {
                 return None;
             }
