@@ -31,7 +31,7 @@ The Windows installer requires .NET Framework 4.8. Downloads include the app, it
 
 ## Features
 
-New in 0.1.18 — Preview and print on Windows, macOS and Linux, or save the preview as a PDF. **Edit → Autocorrect all** reviews spelling and grammar in the active tab. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [recovery and large-document QA](docs/QA_STAGE40.md).
+New in 0.1.19 — Choose a local network for nearby sharing and a regional English dictionary for spelling and grammar. Autocorrect now waits for completed words, and document tabs have clearer titles and a separate scrollbar. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [recovery and large-document QA](docs/QA_STAGE40.md).
 
 
 ### Multiple documents. One window.
@@ -81,7 +81,7 @@ Write and edit completely offline, without relying on cloud services, an account
 - Local signature requests with typed/drawn signatures, returned response files and completed PDFs. [Signing workflow](docs/SIGNING.md).
 - Built-in offline English voice typing after explicit first-use runtime/model setup. [Speech details](docs/SPEECH_BACKEND.md).
 - Manual citations and bibliographies, text comparison reports, measured line numbers and optional typing substitutions.
-- Offline Australian English spelling and basic grammar checks, with squiggles and right-click suggestions.
+- Offline spelling and grammar checks in Australian, British and American English. Choose a language in **Tools → Preferences → Spelling and grammar**. Space or Enter corrects common typos and capitalises a standalone “i” when automatic spelling correction is on.
 - Reversible image editing, wrap/behind/front placement and measured alignment guides.
 - Text/image comments, replies, local reactions and emoji insertion.
 - Light/dark/system appearance, feature search and keyboard shortcuts.

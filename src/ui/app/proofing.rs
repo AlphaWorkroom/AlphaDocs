@@ -174,11 +174,12 @@ impl AlphaDocs {
             .filter(|old| old.source == source)
             .map(|old| old.ignored)
             .unwrap_or_default();
+        let language = self.prefs.autocorrect.language;
         let ignored = self.prefs.personal_dictionary.clone();
         let (tx, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::proofing::check(&doc, &ignored));
+            let _ = tx.send(language.check(&doc, &ignored));
             ctx.request_repaint();
         });
         self.proof_state = Some(ProofState {
@@ -282,7 +283,10 @@ impl AlphaDocs {
                                 let more =
                                     icons::button(ui, Icon::More, "Proofing options", false, true);
                                 egui::Popup::menu(&more).show(|ui| {
-                                    ui.label("English (Australia) · On-device checks");
+                                    ui.label(format!(
+                                        "{} · On-device checks",
+                                        self.prefs.autocorrect.language.label()
+                                    ));
                                     ui.label("Grammar: repeated words, articles, agreement and I.");
                                     if let Some(issue) =
                                         state.issues.as_ref().and_then(|v| v.get(state.index))

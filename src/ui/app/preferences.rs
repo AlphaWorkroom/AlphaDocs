@@ -62,7 +62,23 @@ impl AlphaDocs {
                 });
                 ui.add_space(14.0);
                 Frame::new().fill(p.toolbar).corner_radius(12).inner_margin(14).show(ui,|ui|{
-                    ui.label(RichText::new("Automatic spelling correction · English").strong().size(16.0));
+                    ui.label(RichText::new("Spelling and grammar").strong().size(16.0));
+                    let language = &mut self.prefs.autocorrect.language;
+                    let previous = *language;
+                    ui.horizontal(|ui| {
+                        ui.label("Language");
+                        egui::ComboBox::from_id_salt("proofing_language").width(205.0)
+                            .selected_text(language.label()).show_ui(ui, |ui| {
+                                use crate::proofing::English::*;
+                                for choice in [Australian, British, American] {
+                                    ui.selectable_value(language, choice, choice.label());
+                                }
+                            });
+                    });
+                    if *language != previous {
+                        self.proof_state = None;
+                        self.automatic_spelling = Default::default();
+                    }
                     let response=checkbox(ui,&mut self.prefs.autocorrect.enabled,"Automatically correct confident spelling errors",p);
                     #[cfg(test)] ui.ctx().data_mut(|data|data.insert_temp(Id::new("autocorrect_preference_bounds"),response.rect));
                     #[cfg(not(test))] let _=response;
@@ -75,7 +91,7 @@ impl AlphaDocs {
                         });
                         checkbox(ui,&mut self.prefs.autocorrect.learn,"Learn from accepted corrections and Undo",p);
                     });
-                    ui.label(RichText::new("Corrects completed words as you type. Default score: 95/100. Scores are conservative rules, not a measured probability. Ambiguous words stay manual. Learning stays on this computer; accepting the same correction twice teaches it. Undo keeps your spelling and prevents that automatic change again.").size(12.0).color(p.muted));
+                    ui.label(RichText::new("Space or Enter finishes a word. Corrects clear typos and capitalises a standalone “i”. The default score is 95/100. Undo teaches AlphaDocs to keep your spelling. Learning stays on this computer for each language.").size(12.0).color(p.muted));
                     ui.horizontal(|ui|{
                         ui.label(format!("{} remembered spelling choices",self.prefs.autocorrect.learned.len()));
                         if ui.add_enabled(!self.prefs.autocorrect.learned.is_empty(),egui::Button::new("Reset learning")).clicked(){self.prefs.autocorrect.learned.clear();}

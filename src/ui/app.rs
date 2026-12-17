@@ -3044,9 +3044,12 @@ impl AlphaDocs {
                             .cloned()
                             .map(|mut issue| {
                                 if !issue.grammar {
-                                    issue.suggestions =
-                                        crate::proofing::suggestions(&issue.original)
-                                            .unwrap_or_default();
+                                    issue.suggestions = self
+                                        .prefs
+                                        .autocorrect
+                                        .language
+                                        .suggestions(&issue.original)
+                                        .unwrap_or_default();
                                 }
                                 issue
                             });

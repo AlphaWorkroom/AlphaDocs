@@ -32,6 +32,7 @@ pub(super) struct LiveProof {
     due: Option<Instant>,
     issues: Arc<Vec<Issue>>,
     dictionary: Vec<String>,
+    language: crate::proofing::English,
     ignored: HashSet<(String, String)>,
     pub context: Option<Issue>,
 }
@@ -63,14 +64,17 @@ impl AlphaDocs {
             return;
         }
         let current = source(&self.session.editor);
+        let language = self.prefs.autocorrect.language;
         let state = &mut self.live_proof;
         if state.source.as_ref() != Some(&current)
+            || state.language != language
             || state.dictionary != self.prefs.personal_dictionary
         {
             if let Some((_, _, cancel)) = state.pending.take() {
                 cancel.store(true, Ordering::Relaxed);
             }
             state.source = Some(current.clone());
+            state.language = language;
             state.dictionary.clone_from(&self.prefs.personal_dictionary);
             state.issues = Arc::default();
             state.context = None;
@@ -113,6 +117,7 @@ impl AlphaDocs {
                 let _ = tx.send(crate::proofing::markers_cancellable(
                     &document,
                     &dictionary,
+                    language,
                     &|| worker_cancel.load(Ordering::Relaxed),
                 ));
                 repaint.request_repaint();

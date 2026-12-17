@@ -40,6 +40,10 @@ impl AlphaDocs {
                     });
                 });
                 ui.add_space(16.0);
+                ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                    foreground_color: true,
+                    ..egui::style::ScrollStyle::solid()
+                };
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (index, tab) in self.session.editor.doc.tabs.iter().enumerate() {
                         let active = index == self.session.editor.doc.active_tab;

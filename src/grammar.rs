@@ -44,12 +44,12 @@ impl Change {
 // Rank suggestions once per distinct spelling. The explicit review can offer
 // dictionary-backed fixes for compound typos without changing as-you-type rules.
 fn spelling(word: &str, settings: &autocorrect::Settings) -> (Vec<String>, Option<usize>) {
-    let mut options = proofing::all_suggestions(word).unwrap_or_default();
+    let mut options = settings.language.all_suggestions(word).unwrap_or_default();
     let lower = word.to_ascii_lowercase();
     let blocked = settings
         .learned
         .iter()
-        .any(|e| e.from == lower && e.blocked);
+        .any(|e| e.language == settings.language && e.from == lower && e.blocked);
     let mut preferred =
         autocorrect::candidate_with_suggestions(word, settings, &[], |_| Some(options.clone()))
             .map(|(text, _)| text);
@@ -63,7 +63,7 @@ fn spelling(word: &str, settings: &autocorrect::Settings) -> (Vec<String>, Optio
         if lower.ends_with("nt") {
             let mut contraction = word.to_owned();
             contraction.insert(word.len() - 1, '\'');
-            if proofing::correctly_spelled(&contraction) {
+            if settings.language.correctly_spelled(&contraction) {
                 preferred = Some(contraction);
             }
         } else if let [only] = options.as_slice()
@@ -103,14 +103,20 @@ pub(crate) fn review(
     settings: &autocorrect::Settings,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Vec<Change>, String> {
-    let basic = proofing::markers_cancellable(doc, ignored, cancelled)?;
+    let basic = proofing::markers_cancellable(doc, ignored, settings.language, cancelled)?;
     let mut cache = std::collections::HashMap::new();
     let mut basic = basic
         .into_iter()
         .filter(|i| i.message != "Check the indefinite article")
         .peekable();
-    let mut rules =
-        LintGroup::new_curated_empty_config(FstDictionary::curated(), Dialect::Australian);
+    let mut rules = LintGroup::new_curated_empty_config(
+        FstDictionary::curated(),
+        match settings.language {
+            proofing::English::Australian => Dialect::Australian,
+            proofing::English::British => Dialect::British,
+            proofing::English::American => Dialect::American,
+        },
+    );
     // Harper handles grammar. Spelling uses the same dictionary as live proofing.
     for rule in [
         "AnA",

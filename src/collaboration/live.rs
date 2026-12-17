@@ -66,6 +66,9 @@ impl Invite {
     pub fn destination(&self) -> String {
         format!("{} · {}", self.address, self.host)
     }
+    pub(crate) fn ip(&self) -> IpAddr {
+        self.address.ip()
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Presence {
@@ -331,16 +334,6 @@ fn start(
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || f(tx));
     rx
-}
-pub fn suggest_ip() -> String {
-    // UDP connect chooses a local route but sends no packets. No discovery service.
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| {
-            s.connect("192.0.2.1:9")?;
-            s.local_addr()
-        })
-        .map(|a| a.ip().to_string())
-        .unwrap_or_else(|_| "127.0.0.1".into())
 }
 pub fn host(document: Document, ip: IpAddr, name: String) -> Pending {
     start(move |tx| {

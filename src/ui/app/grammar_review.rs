@@ -112,7 +112,8 @@ impl AlphaDocs {
             ui.add(
                 egui::Label::new(
                     RichText::new(format!(
-                        "English spelling and grammar  ·  {} only",
+                        "{}  ·  {} only",
+                        self.prefs.autocorrect.language.label(),
                         doc.tabs[doc.active_tab].title
                     ))
                     .color(p.muted),

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.19
+
+- **Nearby sharing** now lists this computer’s available Wi-Fi and Ethernet networks. Use **Refresh** after changing networks. AlphaDocs checks the address before enabling visibility and lets you retry if discovery fails.
+- **Autocorrect** waits for Space or Enter so an apostrophe no longer interrupts words like “couldn’t”. Common typos and a standalone lowercase “i” are corrected as you type.
+- **Tools → Preferences → Spelling and grammar** now offers Australian, British and American English. The choice applies to offline spelling, grammar review and autocorrect. Learned corrections are kept separately for each language.
+- **Document tabs** show the document title, filename or opening text. Blank drafts get numbered labels. Scrollbars have their own space alongside the tabs.
+
 ## 0.1.18
 
 - Preview print pages and save a PDF on Windows, macOS and Linux. Output starts with the document’s paper size and orientation. Changing preview pages reuses the prepared PDF.

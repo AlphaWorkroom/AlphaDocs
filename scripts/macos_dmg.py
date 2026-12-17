@@ -62,6 +62,7 @@ def build(app, output):
     output = output.resolve()
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     assert info["CFBundleIdentifier"] == "studio.alphaworkroom.alphadocs"
+    assert info["NSLocalNetworkUsageDescription"].strip()
     assert app.name == "AlphaDocs.app"
     binary = app / "Contents/MacOS/alphadocs"
     native_arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "x86_64"

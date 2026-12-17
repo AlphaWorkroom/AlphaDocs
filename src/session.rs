@@ -1,7 +1,7 @@
 //! Open document sessions retain independent content, selection, undo and save state.
 use crate::{
     engine::Editor,
-    model::{Document, Position},
+    model::{Block, Document, Position},
     persistence,
 };
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,50 @@ impl DocumentSession {
             collaboration: None,
         }
     }
+    /// Resolve the label from the live session without renaming a file or editing the document.
+    pub fn tab_title(&self, index: usize) -> String {
+        let doc = &self.editor.doc;
+        let placeholder = |s: &str| {
+            s.is_empty()
+                || s.eq_ignore_ascii_case("untitled")
+                || s.eq_ignore_ascii_case("untitled document")
+        };
+        let title = doc.title.trim();
+        if !placeholder(title) {
+            return title.to_owned();
+        }
+        for path in [&self.file, &self.source].into_iter().flatten() {
+            if let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(str::trim)
+                && name != doc.id
+                && !placeholder(name)
+            {
+                return name.to_owned();
+            }
+        }
+        // Bound the work per frame, even for very large documents and tables.
+        for block in doc.tab_blocks(0).iter().take(12) {
+            let paragraph = match block {
+                Block::Paragraph(p) => p,
+                Block::Table(rows) => match rows.first().and_then(|r| r.first()) {
+                    Some(p) => p,
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let line: String = paragraph
+                .chars
+                .iter()
+                .take(80)
+                .map(|c| c.ch)
+                .skip_while(|c| c.is_whitespace())
+                .take_while(|c| !c.is_control())
+                .collect();
+            if !line.is_empty() {
+                return line.trim_end().to_owned();
+            }
+        }
+        format!("Untitled document {}", index + 1)
+    }
     pub fn dirty(&self) -> bool {
         self.saved_library_revision != self.editor.revision
     }
@@ -40,7 +84,6 @@ impl DocumentSession {
 }
 pub struct DocumentTab {
     pub id: String,
-    pub title: String,
     pub session: Option<DocumentSession>,
 }
 #[derive(Default)]
@@ -54,7 +97,6 @@ impl TabStore {
             && let Some(tab) = self.tabs.get_mut(i)
         {
             tab.id = current.editor.doc.id.clone();
-            tab.title = current.editor.doc.title.clone();
         }
     }
     pub fn open(&mut self, current: &mut DocumentSession, next: DocumentSession) {
@@ -68,7 +110,6 @@ impl TabStore {
         }
         let tab = DocumentTab {
             id: next.editor.doc.id.clone(),
-            title: next.editor.doc.title.clone(),
             session: None,
         };
         let previous = std::mem::replace(current, next);
@@ -90,7 +131,6 @@ impl TabStore {
         };
         let previous = std::mem::replace(current, next);
         if let Some(i) = self.active {
-            self.tabs[i].title = previous.editor.doc.title.clone();
             self.tabs[i].session = Some(previous);
         }
         self.active = Some(index);
@@ -211,6 +251,26 @@ pub struct SessionEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn open_tab_titles_prefer_names_then_paths_then_first_text_without_changing_the_document() {
+        let mut session = DocumentSession::new(Document::new("Untitled document"), None);
+        assert_eq!(session.tab_title(2), "Untitled document 3");
+        session.editor.insert("A winter walk");
+        session.editor.add_tab();
+        session.editor.insert("Second chapter");
+        session.file = Some(PathBuf::from(format!("{}.adocs", session.editor.doc.id)));
+        assert_eq!(session.tab_title(0), "A winter walk");
+        session.source = Some("Original story.docx".into());
+        assert_eq!(session.tab_title(0), "Original story");
+        session.file = Some("Edited story.adocs".into());
+        assert_eq!(session.tab_title(0), "Edited story");
+        assert_eq!(session.editor.doc.title, "Untitled document");
+        session
+            .editor
+            .transaction(|e| e.doc.title = "My title".into());
+        assert_eq!(session.tab_title(0), "My title");
+    }
+
     #[test]
     fn closing_last_saved_tab_releases_document_and_history() {
         let mut store = TabStore::default();

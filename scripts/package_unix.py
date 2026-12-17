@@ -46,6 +46,7 @@ if sys.platform == "darwin":
     subprocess.run(["iconutil", "-c", "icns", str(icons), "-o", str(resources / "AlphaDocs.icns")], check=True)
     info = {"CFBundleName": "AlphaDocs", "CFBundleDisplayName": "AlphaDocs", "CFBundleIdentifier": "studio.alphaworkroom.alphadocs", "CFBundleExecutable": "alphadocs", "CFBundleIconFile": "AlphaDocs.icns", "CFBundlePackageType": "APPL", "CFBundleShortVersionString": bundle_release, "CFBundleVersion": bundle_build, "AlphaDocsReleaseVersion": version, "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": True,
             "NSMicrophoneUsageDescription": "AlphaDocs uses the microphone only while you explicitly start offline speech input.",
+            "NSLocalNetworkUsageDescription": "AlphaDocs uses your local network to find nearby devices and share documents when you choose to collaborate.",
             "CFBundleDocumentTypes": [{"CFBundleTypeName": "AlphaDocs document", "CFBundleTypeExtensions": ["adocs"], "CFBundleTypeRole": "Editor", "LSHandlerRank": "Owner"}]}
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=True)

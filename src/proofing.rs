@@ -15,56 +15,87 @@ pub struct Issue {
     pub suggestions: Vec<String>,
     pub grammar: bool,
 }
-fn dictionary() -> Result<&'static spellbook::Dictionary, String> {
-    static DICTIONARY: OnceLock<Result<spellbook::Dictionary, String>> = OnceLock::new();
-    DICTIONARY
-        .get_or_init(|| {
-            spellbook::Dictionary::new(
-                include_str!("../assets/proofing/index.aff"),
-                include_str!("../assets/proofing/index.dic"),
-            )
-            .map_err(|e| e.to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum English {
+    #[default]
+    Australian,
+    British,
+    American,
+}
+impl English {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Australian => "Australian English",
+            Self::British => "British English",
+            Self::American => "American English",
+        }
+    }
+    fn dictionary(self) -> Result<&'static spellbook::Dictionary, String> {
+        // SCOWL 2020.12.07 (dictionary-en-gb 3.0.0 and dictionary-en 4.0.0)
+        // uses the same byte-identical affix file for all three lists.
+        type Cache = OnceLock<Result<spellbook::Dictionary, String>>;
+        static AU: Cache = OnceLock::new();
+        static GB: Cache = OnceLock::new();
+        static US: Cache = OnceLock::new();
+        let (cache, words) = match self {
+            Self::Australian => (&AU, include_str!("../assets/proofing/index.dic")),
+            Self::British => (&GB, include_str!("../assets/proofing/en_GB.dic")),
+            Self::American => (&US, include_str!("../assets/proofing/en_US.dic")),
+        };
+        cache
+            .get_or_init(|| {
+                spellbook::Dictionary::new(include_str!("../assets/proofing/index.aff"), words)
+                    .map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+    pub(crate) fn all_suggestions(self, word: &str) -> Result<Vec<String>, String> {
+        let mut list = vec![];
+        self.dictionary()?
+            .suggest(&word.replace('’', "'"), &mut list);
+        Ok(list)
+    }
+    pub fn suggestions(self, word: &str) -> Result<Vec<String>, String> {
+        let mut list = self.all_suggestions(word)?;
+        list.truncate(6);
+        Ok(list)
+    }
+    pub(crate) fn correctly_spelled(self, word: &str) -> bool {
+        self.dictionary().is_ok_and(|d| d.check(word))
+    }
+    pub fn check(self, doc: &Document, ignored: &[String]) -> Result<Vec<Issue>, String> {
+        check_document(doc, ignored, self, true, &|| false)
+    }
 }
 pub fn check(doc: &Document, ignored: &[String]) -> Result<Vec<Issue>, String> {
-    check_document(doc, ignored, true, &|| false)
+    English::default().check(doc, ignored)
 }
-/// Background markers avoid computing suggestions for every misspelling.
 pub fn markers(doc: &Document, ignored: &[String]) -> Result<Vec<Issue>, String> {
-    check_document(doc, ignored, false, &|| false)
+    markers_cancellable(doc, ignored, English::default(), &|| false)
 }
 pub(crate) fn markers_cancellable(
     doc: &Document,
     ignored: &[String],
+    language: English,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Vec<Issue>, String> {
-    check_document(doc, ignored, false, cancelled)
+    check_document(doc, ignored, language, false, cancelled)
 }
 pub fn suggestions(word: &str) -> Result<Vec<String>, String> {
-    let mut list = all_suggestions(word)?;
-    list.truncate(6);
-    Ok(list)
-}
-pub(crate) fn all_suggestions(word: &str) -> Result<Vec<String>, String> {
-    let mut list = vec![];
-    dictionary()?.suggest(&word.replace('’', "'"), &mut list);
-    Ok(list)
-}
-pub(crate) fn correctly_spelled(word: &str) -> bool {
-    dictionary().is_ok_and(|dictionary| dictionary.check(word))
+    English::default().suggestions(word)
 }
 fn check_document(
     doc: &Document,
     ignored: &[String],
+    language: English,
     with_suggestions: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Vec<Issue>, String> {
     if cancelled() {
         return Err("Proofing cancelled".into());
     }
-    let dictionary = dictionary()?;
+    let dictionary = language.dictionary()?;
     let ignored: HashSet<_> = ignored.iter().map(|w| w.to_lowercase()).collect();
     let mut issues = vec![];
     let mut cache: HashMap<String, Vec<String>> = HashMap::new();

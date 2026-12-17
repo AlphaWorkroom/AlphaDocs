@@ -92,48 +92,82 @@ fn show_with_platform(app: &mut AlphaDocs, ui: &mut Ui, chrome: WindowChrome) {
             let mut close = None;
             let mut rename = false;
             let available = (tabs_ui.available_width() - 38.0).max(40.0);
-            egui::ScrollArea::horizontal()
+            // The 34-point tab and its selection line stay above an 8-point track.
+            tabs_ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                bar_inner_margin: 2.0,
+                bar_width: 6.0,
+                handle_min_length: 36.0,
+                foreground_color: true,
+                ..egui::style::ScrollStyle::solid()
+            };
+            tabs_ui.visuals_mut().widgets.inactive.fg_stroke.color = p.muted;
+            let reveal = ctx.data_mut(|d| {
+                let previous =
+                    d.get_temp_mut_or_default::<String>(Id::new("last_visible_document"));
+                let id = &app.session.editor.doc.id;
+                let changed = previous != id;
+                if changed {
+                    previous.clone_from(id);
+                }
+                changed
+            });
+            let strip = egui::ScrollArea::horizontal()
                 .id_salt("document_tabs")
                 .max_width(available)
                 .show(&mut tabs_ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for (index, document) in app.tabs.tabs.iter().enumerate() {
-                            let active = app.tabs.active == Some(index);
-                            let dirty = if active {
-                                app.session.dirty()
-                            } else {
-                                document
-                                    .session
-                                    .as_ref()
-                                    .is_some_and(DocumentSession::dirty)
-                            };
-                            let label = if dirty {
-                                format!("{} •", document.title)
-                            } else {
-                                document.title.clone()
-                            };
-                            let (response, close_response) = tab(
-                                ui,
-                                &label,
-                                active && !app.home,
-                                p,
-                                Some(index),
-                                Id::new(("open_document_tab", &document.id)),
-                            );
-                            if response.clicked() {
-                                change = Some(index);
-                            }
-                            if response.double_clicked() && !app.session.viewing {
-                                change = Some(index);
-                                rename = true;
-                            }
-                            if close_response.is_some_and(|r| r.clicked()) {
-                                close = Some(index);
-                            }
+                    ui.set_height(34.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for (index, document) in app.tabs.tabs.iter().enumerate() {
+                        let active = app.tabs.active == Some(index);
+                        let session = if active {
+                            &app.session
+                        } else if let Some(session) = &document.session {
+                            session
+                        } else {
+                            continue;
+                        };
+                        let mut label = session.tab_title(index);
+                        if session.dirty() {
+                            label.push_str(" \u{2022}");
                         }
-                    });
+                        let (response, close_response) = tab(
+                            ui,
+                            &label,
+                            active && !app.home,
+                            p,
+                            Some(index),
+                            Id::new(("open_document_tab", &document.id)),
+                        );
+                        if active && reveal {
+                            response
+                                .scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                        }
+                        if response.clicked() {
+                            change = Some(index);
+                        }
+                        if response.double_clicked() && !app.session.viewing {
+                            change = Some(index);
+                            rename = true;
+                        }
+                        if close_response.is_some_and(|r| r.clicked()) {
+                            close = Some(index);
+                        }
+                    }
                 });
+            #[cfg(test)]
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    Id::new("tab_strip_test"),
+                    (
+                        strip.inner_rect,
+                        strip.state.offset.x,
+                        strip.content_size.x,
+                        row,
+                    ),
+                )
+            });
+            #[cfg(not(test))]
+            let _ = strip;
             if icons::button(
                 &mut tabs_ui,
                 Icon::Plus,
@@ -293,7 +327,7 @@ fn tab(
         if selected { p.text } else { p.muted },
     );
     let overflow = (galley.size().x - text_rect.width()).max(0.0);
-    let id = Id::new(("tab_title_scroll", close));
+    let id = id.with("tab_title_scroll");
     let animated = overflow > 0.0 && (selected || response.hovered());
     let offset = if animated {
         let now = ui.input(|i| i.time);
@@ -488,6 +522,72 @@ mod title_tests {
         assert_eq!(title_scroll_offset(12.4, 140.0), 0.0);
         for n in 0..250 {
             assert!((0.0..=140.0).contains(&title_scroll_offset(n as f64 * 0.1, 140.0)));
+        }
+    }
+
+    #[test]
+    fn overflow_track_sits_below_tabs_and_dragging_it_keeps_the_active_document() {
+        for chrome in [WindowChrome::NativeMacOS, WindowChrome::Custom] {
+            let ctx = Context::default();
+            fonts::install(&ctx);
+            let mut app = AlphaDocs::fresh(&ctx, Preferences::default(), vec![]);
+            for i in 0..10 {
+                app.tabs.open(
+                    &mut app.session,
+                    DocumentSession::new(Document::new(&format!("Chapter {i}")), None),
+                );
+            }
+            app.home = false;
+            let id = app.session.editor.doc.id.clone();
+            let mut time = 0.0;
+            let mut frame = |events| {
+                time += 0.25;
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1050., 800.))),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| show_with_platform(&mut app, ui, chrome),
+                );
+                out.textures_delta.clear();
+                ctx.data_mut(|d| {
+                    d.get_temp::<(Rect, f32, f32, Rect)>(Id::new("tab_strip_test"))
+                        .unwrap()
+                })
+            };
+            for _ in 0..3 {
+                frame(vec![]);
+            }
+            let (inner, offset, content, row) = frame(vec![]);
+            let tab = ctx
+                .read_response(Id::new(("open_document_tab", &id)))
+                .unwrap();
+            assert!(
+                tab.rect.bottom() <= inner.bottom() && tab.rect.right() <= inner.right() + 1.0,
+                "{:?} {inner:?}",
+                tab.rect
+            );
+            assert!(row.bottom() - inner.bottom() >= 7.9, "{row:?} {inner:?}");
+            assert!(offset > 0.0);
+            let at = pos2(
+                inner.left() + (offset + inner.width() / 2.0) * inner.width() / content,
+                inner.bottom() + 5.0,
+            );
+            let end = at - vec2(90., 0.);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![Event::PointerMoved(at), button(at, true)]);
+            frame(vec![Event::PointerMoved(end)]);
+            let (_, after, _, _) = frame(vec![button(end, false)]);
+            assert!(after < offset - 50., "{after} {offset}");
+            assert_eq!(app.session.editor.doc.id, id);
+            assert_eq!(app.tabs.tabs.len(), 10);
         }
     }
 

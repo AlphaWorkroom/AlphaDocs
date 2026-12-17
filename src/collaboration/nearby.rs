@@ -54,8 +54,10 @@ pub struct State {
     pub devices: Vec<Device>,
     pub offers: VecDeque<Offer>,
     pub status: String,
+    pub failure: Option<String>,
 }
 pub struct Nearby {
+    pub ip: Ipv4Addr,
     pub state: Arc<Mutex<State>>,
     stop: Arc<AtomicBool>,
     send: mpsc::SyncSender<(Device, WireOffer)>,
@@ -86,6 +88,69 @@ fn valid_name(s: &str, limit: usize) -> bool {
 fn local(ip: Ipv4Addr) -> bool {
     ip.is_private() || ip.is_link_local() || ip.is_loopback()
 }
+#[derive(Clone, Debug)]
+pub(crate) struct Network {
+    pub ip: Ipv4Addr,
+    pub label: String,
+}
+
+pub(crate) fn networks() -> Vec<Network> {
+    lan_networks(netdev::get_interfaces())
+}
+
+fn lan_networks(mut interfaces: Vec<netdev::Interface>) -> Vec<Network> {
+    interfaces.retain(|i| {
+        i.is_up()
+            && i.is_running()
+            && i.is_multicast()
+            && !i.is_loopback()
+            && !i.is_point_to_point()
+    });
+    // A VPN may own the default route even though Wi-Fi still carries LAN traffic.
+    interfaces.sort_by_key(|i| (!i.is_physical(), !i.default));
+    let mut result = Vec::<Network>::new();
+    for interface in interfaces {
+        let label = interface
+            .friendly_name
+            .as_deref()
+            .unwrap_or(&interface.name);
+        for ip in interface.ipv4_addrs() {
+            if (ip.is_private() || ip.is_link_local()) && !result.iter().any(|n| n.ip == ip) {
+                result.push(Network {
+                    ip,
+                    label: format!("{label} ({ip})"),
+                });
+            }
+        }
+    }
+    result.sort_by_key(|n| n.ip.is_link_local());
+    result
+}
+
+fn network_error(ip: Ipv4Addr, e: std::io::Error) -> String {
+    use std::io::ErrorKind;
+    match e.kind() {
+        ErrorKind::AddrNotAvailable | ErrorKind::NetworkDown | ErrorKind::NetworkUnreachable =>
+            format!("This computer can’t use {ip} for nearby devices. Reconnect to Wi-Fi or Ethernet, refresh the network list and try again."),
+        ErrorKind::PermissionDenied if cfg!(target_os = "macos") =>
+            "Allow AlphaDocs in System Settings → Privacy & Security → Local Network, then try again.".into(),
+        ErrorKind::AddrInUse => "The nearby port is busy. Close any other copy of AlphaDocs and try again.".into(),
+        _ => format!("Nearby discovery failed on {ip} ({e}). You can still use Copy invitation."),
+    }
+}
+
+fn discovery_socket(ip: Ipv4Addr, port: u16) -> std::io::Result<UdpSocket> {
+    // Multicast reception needs a wildcard listener. Pin both membership and
+    // outgoing announcements to the interface used by the encrypted endpoint.
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
+    socket.join_multicast_v4(&GROUP, &ip)?;
+    socket2::SockRef::from(&socket).set_multicast_if_v4(&ip)?;
+    socket.set_multicast_ttl_v4(1)?;
+    socket.set_multicast_loop_v4(false)?;
+    socket.set_nonblocking(true)?;
+    Ok(socket)
+}
+
 fn decode_beacon(bytes: &[u8], from: SocketAddr) -> Option<Device> {
     if bytes.len() > 768 || !matches!(from.ip(), IpAddr::V4(ip) if local(ip)) {
         return None;
@@ -171,10 +236,28 @@ async fn deliver(ep: &Endpoint, device: Device, wire: WireOffer) -> Result<(), S
 }
 impl Nearby {
     #[cfg(test)]
-    pub(crate) fn pending_for_test(invite: Invite) -> Self {
+    fn test_device(state: State) -> Self {
         let (send, _) = mpsc::sync_channel(1);
-        let state = Arc::new(Mutex::new(State::default()));
-        state.lock().unwrap().offers.push_back(Offer {
+        Self {
+            ip: Ipv4Addr::LOCALHOST,
+            state: Arc::new(Mutex::new(state)),
+            stop: Arc::new(AtomicBool::new(false)),
+            send,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn failed_for_test() -> Self {
+        Self::test_device(State {
+            failure: Some("Network disconnected".into()),
+            ..Default::default()
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_for_test(invite: Invite) -> Self {
+        let mut state = State::default();
+        state.offers.push_back(Offer {
             sender: "test-device-123".into(),
             name: "Sender QA".into(),
             title: "Incoming draft".into(),
@@ -182,36 +265,21 @@ impl Nearby {
             invite,
             received: Instant::now(),
         });
-        Self {
-            state,
-            stop: Arc::new(AtomicBool::new(false)),
-            send,
-        }
+        Self::test_device(state)
     }
     pub fn start(ip: IpAddr, name: String) -> Result<Self, String> {
         let IpAddr::V4(ip) = ip else {
             return Err(
-                "Nearby discovery needs a local IPv4 address; manual invitations also support IPv6"
-                    .into(),
+                "Nearby needs a private IPv4 network. Use Copy invitation for IPv6.".into(),
             );
         };
-        if !local(ip) || !valid_name(&name, 40) {
-            return Err("Choose a private LAN IPv4 address and a display name".into());
+        if !local(ip) || ip.is_loopback() || !valid_name(&name, 40) {
+            return Err(
+                "Choose this computer’s private Wi-Fi or Ethernet address and a display name."
+                    .into(),
+            );
         }
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).map_err(|e| {
-            format!("Cannot enable nearby discovery (another AlphaDocs may be listening): {e}")
-        })?;
-        socket
-            .join_multicast_v4(&GROUP, &ip)
-            .map_err(|e| e.to_string())?;
-        socket2::SockRef::from(&socket)
-            .set_multicast_if_v4(&ip)
-            .map_err(|e| e.to_string())?;
-        socket.set_multicast_ttl_v4(1).map_err(|e| e.to_string())?;
-        socket
-            .set_multicast_loop_v4(false)
-            .map_err(|e| e.to_string())?;
-        socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let socket = discovery_socket(ip, PORT).map_err(|e| network_error(ip, e))?;
         let (send, commands) = mpsc::sync_channel(4);
         let state = Arc::new(Mutex::new(State {
             status: "Starting nearby discovery…".into(),
@@ -224,15 +292,17 @@ impl Nearby {
                 Ok(r) => r,
                 Err(e) => {
                     if let Ok(mut s) = shared.lock() {
-                        s.status = e.to_string();
+                        s.failure = Some(format!(
+                            "Could not start nearby discovery ({e}). Try again."
+                        ));
                     }
                     return;
                 }
             };
             let failure = runtime.block_on(async {
-                let ep = endpoint_for(IpAddr::V4(ip), vec![ALPN.to_vec()]).await?;
+                let ep = endpoint_for(IpAddr::V4(ip), vec![ALPN.to_vec()]).await
+                    .map_err(|e| format!("Could not start nearby invitations on {ip}. Refresh the network list and try again ({e})."))?;
                 let address = ep.bound_sockets().into_iter().find(|a| a.ip() == IpAddr::V4(ip)).ok_or("Nearby interface was not bound")?;
-                if let Ok(mut s) = shared.lock() { s.id = ep.id().to_string(); s.status = "Visible to nearby AlphaDocs devices".into(); }
                 let beacon = serde_json::to_vec(&Beacon { version: 1, key: ep.id().to_string(), port: address.port(), name, platform: std::env::consts::OS.into() }).map_err(|e| e.to_string())?;
                 let mut devices = HashMap::<EndpointId, Device>::new();
                 let mut announced = Instant::now() - Duration::from_secs(3);
@@ -240,14 +310,22 @@ impl Nearby {
                 let mut buffer = [0u8; 1024];
                 while !ending.load(Ordering::Acquire) {
                     if announced.elapsed() > Duration::from_secs(2) {
-                        if let Err(e) = socket.send_to(&beacon, (GROUP, PORT)) && let Ok(mut s) = shared.lock() { s.status = format!("Discovery is blocked: {e}"); }
+                        // Some systems keep accepting multicast writes after the address
+                        // has disappeared. Do not advertise a now-unreachable endpoint.
+                        UdpSocket::bind((ip, 0)).map_err(|e| network_error(ip, e))?;
+                        socket.send_to(&beacon, (GROUP, PORT)).map_err(|e| network_error(ip, e))?;
+                        if let Ok(mut s) = shared.lock() && s.id.is_empty() {
+                            s.id = ep.id().to_string();
+                            s.status = "Visible to nearby AlphaDocs devices".into();
+                        }
                         announced = Instant::now();
                     }
                     for _ in 0..16 {
                         match socket.recv_from(&mut buffer) {
                             Ok((n, from)) => { if let Some(device) = decode_beacon(&buffer[..n], from) && device.id != ep.id() && (devices.len() < 32 || devices.contains_key(&device.id)) { devices.insert(device.id, device); } }
                             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                            Err(_) => break,
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(e) => return Err(network_error(ip, e)),
                         }
                     }
                     devices.retain(|_, d| d.seen.elapsed() < Duration::from_secs(8));
@@ -257,21 +335,27 @@ impl Nearby {
                         tasks.spawn(async move { let result = deliver(&ep, device, wire).await; if let Ok(mut s) = shared.lock() { s.status = match result { Ok(()) => "Invitation sent. They must choose Join on their device.".into(), Err(e) => e }; } });
                     }
                     tokio::select! {
-                        incoming = ep.accept() => { if let Some(incoming) = incoming { if tasks.len() < 8 { let state = shared.clone(); tasks.spawn(async move { let _ = receive(incoming, state).await; }); } } else { break; } },
+                        incoming = ep.accept() => { if let Some(incoming) = incoming { if tasks.len() < 8 { let state = shared.clone(); tasks.spawn(async move { let _ = receive(incoming, state).await; }); } } else { return Err("Nearby connection closed. Try enabling visibility again.".into()); } },
                         _ = tasks.join_next(), if !tasks.is_empty() => {},
                         _ = tokio::time::sleep(Duration::from_millis(150)) => {},
                     }
                 }
+                drop(socket);
                 tasks.abort_all(); ep.close().await;
                 Ok::<(), String>(())
             });
             if let Err(e) = failure
                 && let Ok(mut s) = shared.lock()
             {
-                s.status = e;
+                s.failure = Some(e);
             }
         });
-        Ok(Self { state, stop, send })
+        Ok(Self {
+            ip,
+            state,
+            stop,
+            send,
+        })
     }
     pub fn invite(
         &self,
@@ -281,6 +365,9 @@ impl Nearby {
         viewer: bool,
         invitation: &Invite,
     ) -> Result<(), String> {
+        if invitation.ip() != IpAddr::V4(self.ip) {
+            return Err("This document is shared on a different network. Stop visibility and enable it again for this document, or use Copy invitation.".into());
+        }
         if device.seen.elapsed() > Duration::from_secs(8) {
             return Err("Device went offline".into());
         }
@@ -303,6 +390,75 @@ impl Nearby {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picks_active_lan_over_default_tunnel_loopback_and_link_local() {
+        use netdev::interface::flags::*;
+        let interface = |ip: &str| {
+            let mut i = netdev::Interface::dummy();
+            #[cfg(windows)]
+            {
+                i.flags = IFF_UP | IFF_MULTICAST;
+            }
+            #[cfg(unix)]
+            {
+                i.flags = (IFF_UP | IFF_MULTICAST | IFF_RUNNING) as u32;
+            }
+            i.ipv4.push(ip.parse().unwrap());
+            i
+        };
+        let mut vpn = interface("10.1.2.3/24");
+        #[cfg(windows)]
+        {
+            vpn.flags |= IFF_POINTOPOINT;
+        }
+        #[cfg(unix)]
+        {
+            vpn.flags |= IFF_POINTOPOINT as u32;
+        }
+        vpn.default = true;
+        let mut down = interface("192.168.0.11/24");
+        down.flags = 0;
+        let mut wifi = interface("192.168.0.42/24");
+        wifi.friendly_name = Some("Wi-Fi".into());
+        let networks = lan_networks(vec![
+            vpn,
+            down,
+            interface("127.0.0.1/8"),
+            interface("169.254.1.2/16"),
+            interface("203.0.113.2/24"),
+            wifi,
+        ]);
+        assert_eq!(networks.len(), 2);
+        assert_eq!(networks[0].label, "Wi-Fi (192.168.0.42)");
+        assert!(networks[1].ip.is_link_local());
+    }
+
+    #[test]
+    fn unavailable_address_explains_recovery_and_never_advertises_loopback() {
+        let error = std::io::Error::from(std::io::ErrorKind::AddrNotAvailable);
+        #[cfg(target_os = "macos")]
+        assert_eq!(std::io::Error::from_raw_os_error(49).kind(), error.kind());
+        let message = network_error(Ipv4Addr::new(192, 168, 1, 5), error);
+        assert!(message.contains("192.168.1.5") && message.contains("refresh"));
+        assert!(Nearby::start(Ipv4Addr::LOCALHOST.into(), "QA".into()).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires an active private multicast LAN, sends no application packets"]
+    fn local_multicast_socket_joins_and_reopens_without_advertising() {
+        let ip = networks().first().expect("A private LAN is required").ip;
+        let socket = discovery_socket(ip, 0).unwrap();
+        assert_eq!(
+            socket2::SockRef::from(&socket).multicast_if_v4().unwrap(),
+            ip
+        );
+        assert_eq!(socket.multicast_ttl_v4().unwrap(), 1);
+        assert!(!socket.multicast_loop_v4().unwrap());
+        let port = socket.local_addr().unwrap().port();
+        drop(socket);
+        discovery_socket(ip, port).unwrap();
+    }
+
     #[test]
     fn discovery_rejects_public_sources_and_never_contains_document_or_capability() {
         let beacon = Beacon {

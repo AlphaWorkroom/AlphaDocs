@@ -1,9 +1,14 @@
 use super::*;
 use crate::collaboration::live::{self, LiveSession};
+use crate::collaboration::nearby::{self, Network};
+use std::net::IpAddr;
 use std::sync::mpsc::{Receiver, TryRecvError};
+#[derive(Default)]
 pub(super) struct ShareState {
     name: String,
     ip: String,
+    networks: Vec<Network>,
+    manual: bool,
     invitation: String,
     joining: bool,
     viewer: bool,
@@ -12,18 +17,114 @@ pub(super) struct ShareState {
     error: String,
     nearby: Option<crate::collaboration::nearby::Nearby>,
 }
-impl Default for ShareState {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            ip: live::suggest_ip(),
-            invitation: String::new(),
-            joining: false,
-            viewer: false,
-            pending: None,
-            target: None,
-            error: String::new(),
-            nearby: None,
+impl ShareState {
+    fn refresh(&mut self, networks: Vec<Network>) {
+        self.networks = networks;
+        if !self.manual && !self.networks.iter().any(|n| n.ip.to_string() == self.ip) {
+            self.ip = self
+                .networks
+                .first()
+                .map(|n| n.ip.to_string())
+                .unwrap_or_default();
+        }
+    }
+
+    fn address(&mut self, host: Option<IpAddr>, discovery: bool) -> Result<IpAddr, String> {
+        self.checked_address(nearby::networks(), host, discovery)
+    }
+
+    fn checked_address(
+        &mut self,
+        networks: Vec<Network>,
+        host: Option<IpAddr>,
+        discovery: bool,
+    ) -> Result<IpAddr, String> {
+        let selected = self.ip.clone();
+        self.refresh(networks);
+        let available = |ip: IpAddr| self.networks.iter().any(|n| IpAddr::V4(n.ip) == ip);
+        if let Some(ip) = host {
+            return available(ip).then_some(ip).ok_or_else(||
+                "This session’s address is unavailable for nearby devices. Use Copy invitation or end sharing and start again on Wi-Fi or Ethernet.".into());
+        }
+        if let Some(active) = &self.nearby {
+            return available(active.ip.into()).then_some(active.ip.into()).ok_or_else(||
+                "The visible network changed. Stop visibility and select this computer’s current network.".into());
+        }
+        if self.ip.is_empty() && !self.manual {
+            return Err(
+                "No private network found. Connect to Wi-Fi or Ethernet and click Refresh.".into(),
+            );
+        }
+        if selected != self.ip {
+            return Err("The network changed. Check the new address and try again.".into());
+        }
+        let ip: IpAddr = self
+            .ip
+            .trim()
+            .parse()
+            .map_err(|_| "Enter this computer’s local IPv4 or IPv6 address")?;
+        if discovery && !available(ip) {
+            return Err("Select this computer’s Wi-Fi or Ethernet network for visibility. Use Copy invitation for a VPN or IPv6.".into());
+        }
+        if self.manual && !discovery {
+            std::net::UdpSocket::bind((ip, 0))
+                .map_err(|_| "Use an address assigned to this computer, not the other device.")?;
+        }
+        Ok(ip)
+    }
+
+    fn network_picker(&mut self, ui: &mut Ui) {
+        let label = if self.manual {
+            "Custom LAN or VPN address".to_owned()
+        } else {
+            self.networks
+                .iter()
+                .find(|n| n.ip.to_string() == self.ip)
+                .map(|n| n.label.clone())
+                .unwrap_or_else(|| "No private network found".into())
+        };
+        ui.label("This computer’s network");
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("share_network")
+                .width(ui.available_width() - 90.0)
+                .truncate()
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for n in &self.networks {
+                        let ip = n.ip.to_string();
+                        if ui
+                            .selectable_label(!self.manual && self.ip == ip, &n.label)
+                            .clicked()
+                        {
+                            self.ip = ip;
+                            self.manual = false;
+                            self.error.clear();
+                        }
+                    }
+                    if ui
+                        .selectable_label(self.manual, "Custom LAN or VPN address")
+                        .clicked()
+                    {
+                        self.manual = true;
+                        self.error.clear();
+                    }
+                });
+            if ui.button("Refresh").clicked() {
+                self.manual = false;
+                self.refresh(nearby::networks());
+                self.error.clear();
+            }
+        });
+        if self.manual {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.ip)
+                    .hint_text("This computer’s IP address")
+                    .desired_width(f32::INFINITY)
+                    .margin(vec2(10.0, 8.0)),
+            );
+            if self.ip.trim() == "127.0.0.1" {
+                ui.label("127.0.0.1 allows testing on this computer only.");
+            }
         }
     }
 }
@@ -32,9 +133,23 @@ impl AlphaDocs {
         if self.home {
             self.sharing.joining = true;
         }
+        if self.sharing.nearby.is_none() {
+            self.sharing.refresh(nearby::networks());
+        }
         self.dialog = Some(Dialog::Share);
     }
     pub(super) fn poll_sharing(&mut self, ctx: &Context) {
+        if let Some(error) = self
+            .sharing
+            .nearby
+            .as_ref()
+            .and_then(|n| n.state.lock().ok()?.failure.clone())
+        {
+            self.sharing.nearby = None;
+            self.sharing.refresh(nearby::networks());
+            self.status = error.clone();
+            self.sharing.error = error;
+        }
         let result = self.sharing.pending.as_ref().map(|rx| rx.try_recv());
         if let Some(result) = result {
             match result {
@@ -161,15 +276,14 @@ impl AlphaDocs {
                     ui.add_space(12.0);
 
                 }else{
-                    ui.label("Your LAN or VPN address");
-                    ui.add(egui::TextEdit::singleline(&mut self.sharing.ip).desired_width(f32::INFINITY).margin(vec2(10.0,8.0)));
-                    ui.add_space(8.0);
                     ui.label("Encrypted sharing connects directly to this computer. Guests need a reachable LAN/VPN route and your private invitation. Sharing starts a new undo history; existing content is retained.");
-                    if self.sharing.ip.trim()=="127.0.0.1"{ui.label("127.0.0.1 allows testing on this computer only.");}
                     ui.add_space(12.0);
 
                 }
                 if busy{ui.horizontal(|ui|{ui.spinner();ui.label("Connecting…");});}
+            }
+            if self.sharing.nearby.is_none() && !self.session.collaboration.as_ref().is_some_and(|s| s.host) {
+                ui.add_enabled_ui(self.sharing.pending.is_none(), |ui| self.sharing.network_picker(ui));
             }
             self.nearby_controls(ui);
             if !self.sharing.error.is_empty(){ui.add_space(10.0);ui.label(&self.sharing.error);}
@@ -186,9 +300,9 @@ impl AlphaDocs {
                     let start=primary(ui,"Start sharing",p,!busy&&!self.home&&self.session.editor.collaboration_writable()&&!self.sharing.name.trim().is_empty());
                     #[cfg(test)]ctx.data_mut(|d|d.insert_temp(Id::new("share_start_bounds"),start.rect));
                     if start.clicked(){
-                        match self.sharing.ip.trim().parse(){
+                        match self.sharing.address(None, false){
                             Ok(ip)=>{self.sharing.pending=Some(live::host(self.session.editor.doc.clone(),ip,self.sharing.name.trim().into()));self.sharing.target=Some((self.session.editor.doc.id.clone(),self.session.editor.revision));self.sharing.error.clear();},
-                            Err(_)=>self.sharing.error="Enter a local IPv4 or IPv6 address".into(),
+                            Err(e)=>self.sharing.error=e,
                         }
                     }
                 }
@@ -207,33 +321,33 @@ impl AlphaDocs {
         ui.add_space(12.0);
         ui.separator();
         ui.label(RichText::new("Invite a nearby device").strong());
-        ui.label("On both computers, enable visibility below. Start a shared document on the sending computer, then click Invite beside the other device. They choose Join or Decline.");
+        ui.label("Enable visibility on both computers on the same Wi-Fi or Ethernet network. The host starts sharing, chooses Can edit or Can view and clicks Invite. The other device chooses Join.");
+        if !self.prefs.nearby_invites {
+            ui.label("Incoming invitations are off. Enable them in Tools → Notification settings to receive an invite.");
+        }
         if self.sharing.nearby.is_none() {
-            ui.horizontal(|ui| {
-                ui.label("LAN IPv4 address");
-                ui.text_edit_singleline(&mut self.sharing.ip);
-            });
-            if tonal(
+            let visible = tonal(
                 ui,
                 "Make this device visible",
                 self.palette,
-                !self.sharing.name.trim().is_empty(),
-            )
-            .clicked()
-            {
+                self.sharing.pending.is_none() && !self.sharing.name.trim().is_empty(),
+            );
+            #[cfg(test)]
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(Id::new("nearby_visible_bounds"), visible.rect));
+            if visible.clicked() {
                 self.sharing.error.clear();
+                let host = self
+                    .session
+                    .collaboration
+                    .as_ref()
+                    .and_then(|s| s.edit_invite.as_ref())
+                    .map(live::Invite::ip);
                 match self
                     .sharing
-                    .ip
-                    .trim()
-                    .parse()
-                    .map_err(|_| "Enter your local IPv4 address".to_string())
-                    .and_then(|ip| {
-                        crate::collaboration::nearby::Nearby::start(
-                            ip,
-                            self.sharing.name.trim().into(),
-                        )
-                    }) {
+                    .address(host, true)
+                    .and_then(|ip| nearby::Nearby::start(ip, self.sharing.name.trim().into()))
+                {
                     Ok(n) => self.sharing.nearby = Some(n),
                     Err(e) => self.sharing.error = e,
                 }
@@ -255,7 +369,9 @@ impl AlphaDocs {
                 })
             })
             .unwrap_or_default();
-        ui.label(RichText::new(format!("This device: {} · {id}", self.sharing.name)).strong());
+        if let Some(n) = &self.sharing.nearby {
+            ui.label(RichText::new(format!("{} · {}  {id}", self.sharing.name, n.ip)).strong());
+        }
         ui.label(status);
         let invitation = self
             .session
@@ -270,7 +386,7 @@ impl AlphaDocs {
                 }
             });
         if invitation.is_none() {
-            ui.label("Start sharing this document above before inviting a device.");
+            ui.label("To join, wait for the host’s invitation. To invite someone, start sharing a document.");
         }
         let mut destination = None;
         for device in devices {
@@ -301,6 +417,8 @@ impl AlphaDocs {
         ui.label(RichText::new("Names are not verified accounts. Compare the short device ID on the other computer. Invitations are encrypted to the selected device. Visibility remains on until you stop it or close AlphaDocs. Some VPNs/firewalls block local discovery; Copy invitation still works.").size(12.0).color(self.palette.muted));
         if ui.button("Stop nearby visibility").clicked() {
             self.sharing.nearby = None;
+            self.sharing.refresh(nearby::networks());
+            self.sharing.error.clear();
         }
     }
     pub(super) fn nearby_prompt(&mut self, ctx: &Context) {
@@ -533,6 +651,55 @@ mod tests {
         );
     }
     #[test]
+    fn changing_wifi_refreshes_stale_addresses_without_broadcasting_on_another_network() {
+        let wifi = |last| Network {
+            ip: std::net::Ipv4Addr::new(192, 168, 1, last),
+            label: "Wi-Fi".into(),
+        };
+        let mut share = ShareState::default();
+        share.refresh(vec![wifi(2)]);
+        assert_eq!(share.ip, "192.168.1.2");
+        assert!(share.checked_address(vec![wifi(3)], None, true).is_err());
+        assert_eq!(
+            share.checked_address(vec![wifi(3)], None, true).unwrap(),
+            IpAddr::V4(wifi(3).ip)
+        );
+        assert!(
+            share
+                .checked_address(vec![wifi(3)], Some(wifi(2).ip.into()), true)
+                .is_err()
+        );
+        assert_eq!(
+            share
+                .checked_address(vec![wifi(3), wifi(4)], Some(wifi(4).ip.into()), true)
+                .unwrap(),
+            IpAddr::V4(wifi(4).ip)
+        );
+        share.refresh(vec![]);
+        assert!(share.ip.is_empty());
+        share.manual = true;
+        share.ip = "192.168.1.99".into();
+        assert!(share.checked_address(vec![wifi(3)], None, true).is_err());
+        assert_eq!(share.ip, "192.168.1.99");
+    }
+
+    #[test]
+    fn failed_visibility_returns_to_retry_and_rejects_loopback_in_share() {
+        let (ctx, mut app) = app(Theme::Dark);
+        app.sharing.name = "QA".into();
+        app.sharing.manual = true;
+        app.sharing.ip = "127.0.0.1".into();
+        app.sharing.nearby = Some(nearby::Nearby::failed_for_test());
+        app.execute(Action::Share, &ctx);
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.sharing.nearby.is_none());
+        assert_eq!(app.sharing.error, "Network disconnected");
+        click(&ctx, &mut app, "nearby_visible_bounds");
+        assert!(app.sharing.error.contains("Wi-Fi"), "{}", app.sharing.error);
+        assert!(app.sharing.nearby.is_none());
+    }
+
+    #[test]
     fn nearby_receiver_requires_a_real_join_click_and_decline_keeps_local_work() {
         let hosted = live::host(
             Document::new("Incoming draft"),
@@ -592,6 +759,7 @@ mod tests {
         for theme in [Theme::Light, Theme::Dark] {
             let (ctx, mut host) = app(theme);
             host.session.editor.insert("Shared content");
+            host.sharing.manual = true;
             host.sharing.ip = "127.0.0.1".into();
             host.sharing.name = "Host QA".into();
             host.execute(Action::Share, &ctx);
