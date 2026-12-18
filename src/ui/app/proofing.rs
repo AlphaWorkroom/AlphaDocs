@@ -32,22 +32,25 @@ impl AlphaDocs {
         ))
     }
     #[cfg(not(test))]
-    pub(super) fn paste_native(&mut self) -> bool {
-        match crate::clipboard::capture() {
+    pub(super) fn paste_native(&mut self, mode: PasteMode) -> bool {
+        match crate::clipboard::capture(mode) {
+            Ok(Some(crate::clipboard::Capture::Text(text))) => {
+                if text.is_empty() {
+                    self.status = "No text to paste".into();
+                } else {
+                    self.paste_unstyled_text(&text, mode);
+                }
+                true
+            }
             Ok(Some(capture)) => {
-                let page = &self.session.editor.doc.page;
-                let columns = page.columns.max(1) as f32;
-                let width = (page.size().0
-                    - page.margins[2]
-                    - page.margins[3]
-                    - page.column_gap * (columns - 1.0))
-                    / columns;
+                let width = self.paste_width();
                 let style = self.session.editor.typing.clone();
                 let (tx, receiver) = mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(capture.import(&style, width));
+                    let _ = tx.send(capture.import(&style, width, mode));
                 });
                 self.paste_state = Some(PasteState {
+                    mode,
                     receiver,
                     image: self.image_block,
                     source: (
@@ -60,18 +63,18 @@ impl AlphaDocs {
                         self.session.editor.caret,
                     ),
                 });
-                self.status = "Pasting rich content…".into();
+                self.status = "Pasting…".into();
                 true
             }
             Err(e) => {
-                self.status = format!("Rich paste unavailable: {e}");
+                self.status = format!("Could not read the clipboard ({e})");
                 false
             }
-            _ => false,
+            Ok(None) => false,
         }
     }
     #[cfg(test)]
-    pub(super) fn paste_native(&mut self) -> bool {
+    pub(super) fn paste_native(&mut self, _: PasteMode) -> bool {
         false
     }
     pub(super) fn poll_paste(&mut self, ctx: &Context) {
@@ -112,44 +115,7 @@ impl AlphaDocs {
                     self.status="Paste cancelled because the selection changed; paste again at the intended position".into();
                     return;
                 }
-                if import.content.blocks.is_empty() {
-                    self.status = "The clipboard has no supported content".into();
-                    return;
-                }
-                let cell_only = matches!(
-                    self.session
-                        .editor
-                        .doc
-                        .blocks
-                        .get(self.session.editor.caret.address.block),
-                    Some(Block::Table(_))
-                ) && !self.session.editor.selection_covers_body();
-                if state.image.is_none()
-                    && cell_only
-                    && import
-                        .content
-                        .blocks
-                        .iter()
-                        .any(|b| !matches!(b, Block::Paragraph(_)))
-                {
-                    self.status =
-                        "Paste tables or images in the document body; table cells accept text only"
-                            .into();
-                    return;
-                }
-                self.session
-                    .editor
-                    .paste_fragment_replacing_image(&import.content, state.image);
-                self.image_block = None;
-                self.image_selection_id = None;
-                self.status = if import.warnings.is_empty() {
-                    "Pasted rich content".into()
-                } else {
-                    format!("Pasted with notices: {}", import.warnings.join(" · "))
-                };
-                self.textures.clear();
-                self.scroll_caret = true;
-                self.refocus = true;
+                self.apply_paste(import.content, state.mode, import.warnings);
             }
             Ok(Err(e)) => self.status = format!("Could not paste: {e}"),
             Err(mpsc::TryRecvError::Empty) => {
@@ -160,6 +126,69 @@ impl AlphaDocs {
                 self.status = "Clipboard import stopped unexpectedly".into()
             }
         }
+    }
+    pub(super) fn apply_paste(
+        &mut self,
+        content: ClipboardContent,
+        mode: PasteMode,
+        warnings: Vec<String>,
+    ) {
+        if content.blocks.is_empty() {
+            self.status = "The clipboard has no supported content".into();
+            return;
+        }
+        let cell_only = matches!(
+            self.session
+                .editor
+                .doc
+                .blocks
+                .get(self.session.editor.caret.address.block),
+            Some(Block::Table(_))
+        ) && !self.session.editor.selection_covers_body();
+        if self.image_block.is_none()
+            && cell_only
+            && content
+                .blocks
+                .iter()
+                .any(|b| !matches!(b, Block::Paragraph(_)))
+        {
+            self.status =
+                "Paste tables or images in the document body; table cells accept text only".into();
+            return;
+        }
+        if mode != PasteMode::Keep
+            && self.image_block.is_none()
+            && content
+                .blocks
+                .iter()
+                .all(|b| matches!(b, Block::Paragraph(_)))
+            && !crate::clipboard::box_diagram(&content.text)
+        {
+            if content.text.is_empty() {
+                self.status = "No text to paste".into();
+                return;
+            }
+            self.session.editor.paste(&content.text, true);
+        } else {
+            self.session
+                .editor
+                .paste_fragment_replacing_image(&content, self.image_block);
+        }
+        self.image_block = None;
+        self.image_selection_id = None;
+        self.status = if warnings.is_empty() {
+            match mode {
+                PasteMode::Keep => "Pasted with formatting",
+                PasteMode::Match => "Pasted without formatting",
+                PasteMode::TextOnly => "Pasted text only",
+            }
+            .into()
+        } else {
+            format!("Pasted with notices: {}", warnings.join(" · "))
+        };
+        self.textures.clear();
+        self.scroll_caret = true;
+        self.refocus = true;
     }
     pub(super) fn start_proofing(&mut self, ctx: &Context) {
         let doc = self.session.editor.doc.clone();
@@ -459,6 +488,7 @@ impl AlphaDocs {
 }
 
 pub(super) struct PasteState {
+    pub(super) mode: PasteMode,
     pub(super) receiver: Receiver<Result<crate::clipboard::Import, String>>,
     pub(super) image: Option<usize>,
     pub(super) source: (String, String, u64, Position, Position),

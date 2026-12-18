@@ -1,4 +1,3 @@
-- **Nearby sharing** now lists this computer’s available Wi-Fi and Ethernet networks. Use **Refresh** after changing networks. AlphaDocs checks the address before enabling visibility and lets you retry if discovery fails.
-- **Autocorrect** waits for Space or Enter so an apostrophe no longer interrupts words like “couldn’t”. Common typos and a standalone lowercase “i” are corrected as you type.
-- **Tools → Preferences → Spelling and grammar** now offers Australian, British and American English. The choice applies to offline spelling, grammar review and autocorrect. Learned corrections are kept separately for each language.
-- **Document tabs** show the document title, filename or opening text. Blank drafts get numbered labels. Scrollbars have their own space alongside the tabs.
+- **Recently used fonts** appear at the top of the font menu. AlphaDocs remembers your last five choices across sessions, including fonts picked for text boxes and shapes.
+- **Edit** and the right-click menu now offer **Paste with formatting**, **Paste without formatting** and **Paste text only**. Use Ctrl+Shift+V (Cmd+Shift+V on Mac) to match the surrounding text and keep embedded pictures. Pictures keep their crop and reset to default sizing, placement and effects.
+- Fixed a cross-platform test that confused Windows Control-click with Mac Control-click. The test now checks that Command-click opens a link once and Control-click opens the Mac context menu.

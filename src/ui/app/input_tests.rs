@@ -524,11 +524,10 @@ fn mac_command() -> egui::Modifiers {
 
 #[test]
 fn character_and_empty_line_deletion_through_successive_frames() {
-    for mac in [false, true] {
+    use egui::os::OperatingSystem::{Mac, Windows};
+    for os in [Windows, Mac] {
         let (ctx, mut app) = editor();
-        if mac {
-            ctx.set_os(egui::os::OperatingSystem::Mac);
-        }
+        ctx.set_os(os);
         app.session.editor.insert("a👩🏽‍💻e\u{301}\n\nLast");
         image_frame(&ctx, &mut app, vec![]);
         image_frame(&ctx, &mut app, vec![]);
@@ -623,11 +622,12 @@ fn character_and_empty_line_deletion_through_successive_frames() {
 
 #[test]
 fn hyperlink_gestures_open_once_and_context_menu_targets_clicked_link_first() {
-    for mac in [false, true] {
+    use egui::os::OperatingSystem::{Mac, Windows};
+    // The raw input hook interprets Control-click using the context OS.
+    // Exercise both conventions independently of the machine running the test.
+    for (os, control_click) in [(Windows, false), (Mac, false), (Mac, true)] {
         let (ctx, mut app) = editor();
-        if mac {
-            ctx.set_os(egui::os::OperatingSystem::Mac);
-        }
+        ctx.set_os(os);
         app.prefs.outline = false;
         app.prefs.ruler = false;
         app.session.editor.insert("First link and second link");
@@ -668,7 +668,7 @@ fn hyperlink_gestures_open_once_and_context_menu_targets_clicked_link_first() {
             left + (line.rect.left() + 12.0) * scale,
             area.top() + 12.0 + line.rect.center().y * scale,
         );
-        let command = if mac {
+        let command = if os == Mac {
             mac_command()
         } else {
             egui::Modifiers {
@@ -745,23 +745,17 @@ fn hyperlink_gestures_open_once_and_context_menu_targets_clicked_link_first() {
             ),
             ["https://example.com/first"]
         );
-        frame(
-            &mut app,
-            vec![click(
-                true,
-                egui::PointerButton::Secondary,
-                egui::Modifiers::NONE,
-            )],
-            egui::Modifiers::NONE,
-        );
+        let (button, modifiers) = if control_click {
+            (egui::PointerButton::Primary, egui::Modifiers::CTRL)
+        } else {
+            (egui::PointerButton::Secondary, egui::Modifiers::NONE)
+        };
+        assert!(frame(&mut app, vec![click(true, button, modifiers)], modifiers).is_empty());
+        // Control may be released before the mouse button.
         assert!(
             frame(
                 &mut app,
-                vec![click(
-                    false,
-                    egui::PointerButton::Secondary,
-                    egui::Modifiers::NONE
-                )],
+                vec![click(false, button, egui::Modifiers::NONE)],
                 egui::Modifiers::NONE
             )
             .is_empty()
@@ -1503,6 +1497,16 @@ fn image_context_click_opens_real_object_commands() {
     );
     assert!(egui::Popup::is_any_open(&ctx));
     assert_eq!(app.image_block, Some(0));
+    for label in [
+        "Paste with formatting",
+        "Paste without formatting",
+        "Paste text only",
+    ] {
+        assert!(
+            ctx.data_mut(|d| d.get_temp::<Rect>(Id::new(("menu_bounds", label))))
+                .is_some()
+        );
+    }
 }
 
 #[test]
@@ -1994,6 +1998,110 @@ fn table_tab_and_shift_enter_preserve_the_table() {
     assert_eq!(app.session.editor.caret.address.row, 1);
     app.session.editor.doc.validate().unwrap();
 }
+#[test]
+fn font_picker_puts_last_choice_first_and_persists_it_without_duplicates() {
+    let (ctx, mut app) = editor();
+    app.prefs.theme = Theme::Dark;
+    app.prefs.recent_fonts = vec![
+        "Noto Sans".into(),
+        "Noto Serif".into(),
+        "Missing QA typeface".into(),
+    ];
+    for _ in 0..2 {
+        image_frame(&ctx, &mut app, vec![]);
+    }
+    let bounds = |key| ctx.data_mut(|d| d.get_temp::<Rect>(Id::new(key))).unwrap();
+    click_toolbar_control(&ctx, &mut app, bounds(("font_picker", "font")));
+    assert!(bounds(("font_row", "Noto Sans")).top() < bounds(("font_row", "Noto Serif")).top());
+    assert!(
+        ctx.data_mut(|d| d.get_temp::<Rect>(Id::new(("font_row", "Missing QA typeface"))))
+            .is_none()
+    );
+    click_toolbar_control(&ctx, &mut app, bounds(("font_row", "Noto Serif")));
+    assert_eq!(app.session.editor.typing.font, "Noto Serif");
+    let saved: Preferences =
+        serde_json::from_slice(&serde_json::to_vec(&app.prefs).unwrap()).unwrap();
+    assert_eq!(
+        saved.recent_fonts,
+        ["Noto Serif", "Noto Sans", "Missing QA typeface"]
+    );
+    click_toolbar_control(&ctx, &mut app, bounds(("font_picker", "font")));
+    assert!(bounds(("font_row", "Noto Serif")).top() < bounds(("font_row", "Noto Sans")).top());
+}
+
+#[test]
+fn paste_choices_match_typing_style_preserve_images_and_undo_in_one_step() {
+    let (_, mut source) = image_app();
+    let Block::Image(image) = &mut source.session.editor.doc.blocks[0] else {
+        panic!()
+    };
+    image.effects.grayscale = true;
+    let mut title = Paragraph::from_text("Heading");
+    title.set_heading(2);
+    source.session.editor.doc.blocks[1] = Block::Paragraph(title);
+    let (ctx, mut app) = editor();
+    app.clipboard = Some(ClipboardContent {
+        text: "Heading".into(),
+        blocks: source.session.editor.doc.blocks.clone(),
+    });
+    app.session.editor.insert("Existing");
+    app.session.editor.select_all();
+    let before = app.session.editor.doc.clone();
+    for mode in [PasteMode::Keep, PasteMode::Match, PasteMode::TextOnly] {
+        app.session.editor.typing.italic = true;
+        app.execute(Action::Paste(mode), &ctx);
+        let doc = &app.session.editor.doc;
+        doc.validate().unwrap();
+        let Block::Paragraph(p) = doc.blocks.last().unwrap() else {
+            panic!()
+        };
+        assert_eq!(p.text(), "Heading");
+        if mode == PasteMode::TextOnly {
+            assert_eq!(doc.blocks.len(), 1);
+        } else {
+            let Block::Image(i) = &doc.blocks[0] else {
+                panic!()
+            };
+            assert_eq!(i.effects.grayscale, mode == PasteMode::Keep);
+        }
+        assert_eq!(p.heading, if mode == PasteMode::Keep { 2 } else { 0 });
+        if mode != PasteMode::Keep {
+            assert!(p.chars.iter().all(|c| c.style.italic));
+        }
+        app.session.editor.undo();
+        assert_eq!(app.session.editor.doc, before);
+        assert!(app.session.editor.selected());
+    }
+    app.session.viewing = true;
+    for mode in [PasteMode::Keep, PasteMode::Match, PasteMode::TextOnly] {
+        app.execute(Action::Paste(mode), &ctx);
+        assert_eq!(app.session.editor.doc, before);
+    }
+}
+
+#[test]
+fn image_only_paste_never_substitutes_a_filename_or_erases_the_selection() {
+    let (ctx, mut app) = image_app();
+    select_image(&ctx, &mut app);
+    let original = app.session.editor.doc.clone();
+    app.execute(Action::Copy, &ctx);
+    app.execute(Action::Paste(PasteMode::TextOnly), &ctx);
+    assert_eq!(app.session.editor.doc, original);
+    assert_eq!(app.image_block, Some(0));
+    send(
+        &ctx,
+        &mut app,
+        vec![
+            key(Key::V, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT),
+            Event::Paste("QA image".into()),
+        ],
+    );
+    assert!(matches!(&app.session.editor.doc.blocks[0],Block::Image(i) if i.width==6.0));
+    assert_eq!(app.paste_mode, PasteMode::Keep);
+    app.session.editor.undo();
+    assert_eq!(app.session.editor.doc, original);
+}
+
 #[test]
 fn plain_paste_intent_survives_modifier_release_before_clipboard_delivery() {
     let (_, mut source) = editor();
@@ -3232,6 +3340,7 @@ fn mixed_native_paste_completion_replaces_select_all_and_rejects_stale_selection
         let before = app.session.editor.doc.clone();
         let (tx, receiver) = std::sync::mpsc::channel();
         app.paste_state = Some(proofing::PasteState {
+            mode: PasteMode::Keep,
             receiver,
             image: None,
             source: (
@@ -3318,6 +3427,7 @@ fn selected_image_paste_is_atomic_and_import_errors_leave_original_untouched() {
     app.image_block = Some(0);
     let (tx, receiver) = std::sync::mpsc::channel();
     app.paste_state = Some(proofing::PasteState {
+        mode: PasteMode::Keep,
         receiver,
         image: Some(0),
         source: (

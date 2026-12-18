@@ -121,6 +121,21 @@ fn commands() -> Vec<(&'static str, &'static str, Command)> {
             "Edit · Spelling and grammar in this tab",
             A(Action::AutocorrectAll),
         ),
+        (
+            "Paste with formatting",
+            "Edit · Ctrl+V",
+            A(Action::Paste(PasteMode::Keep)),
+        ),
+        (
+            "Paste without formatting",
+            "Edit · Ctrl+Shift+V · Match text style and keep images",
+            A(Action::Paste(PasteMode::Match)),
+        ),
+        (
+            "Paste text only",
+            "Edit · Skip images",
+            A(Action::Paste(PasteMode::TextOnly)),
+        ),
         ("Find and replace", "Edit · Ctrl+H", A(Action::Find)),
         ("Undo", "Edit · Ctrl+Z", A(Action::Undo)),
         ("Redo", "Edit · Ctrl+Shift+Z", A(Action::Redo)),

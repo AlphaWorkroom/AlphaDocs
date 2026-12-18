@@ -204,13 +204,28 @@ pub fn write(_: &ClipboardContent) -> Result<(), String> {
     Err("Unit tests use the frame clipboard rather than the system clipboard".into())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PasteMode {
+    #[default]
+    Keep,
+    Match,
+    TextOnly,
+}
+
 pub enum Capture {
+    Text(String),
     Native(Vec<u8>),
     Html(String, Option<Vec<u8>>),
     Image(Vec<u8>),
     RtfFallback(String),
 }
-pub fn capture() -> Result<Option<Capture>, String> {
+fn picture_tag(name: &str) -> bool {
+    ["img", "v:imagedata", "svg", "canvas", "v:shape", "object"]
+        .iter()
+        .any(|tag| name.eq_ignore_ascii_case(tag))
+}
+
+pub fn capture(mode: PasteMode) -> Result<Option<Capture>, String> {
     let clipboard = ClipboardContext::new().map_err(|e| e.to_string())?;
     for format in [NATIVE_FORMAT, crate::legacy::CLIPBOARD] {
         if clipboard.has(ContentFormat::Other(format.into())) {
@@ -221,6 +236,17 @@ pub fn capture() -> Result<Option<Capture>, String> {
             return Ok(Some(Capture::Native(bytes)));
         }
     }
+    if mode == PasteMode::TextOnly {
+        if let Ok(text) = clipboard.get_text()
+            && !text.is_empty()
+        {
+            return Ok(Some(Capture::Text(text)));
+        }
+        return Ok(clipboard
+            .get_html()
+            .ok()
+            .map(|html| Capture::Html(html, None)));
+    }
     let bitmap = || {
         clipboard
             .get_image()
@@ -229,14 +255,32 @@ pub fn capture() -> Result<Option<Capture>, String> {
             .ok()
             .map(|p| p.get_bytes().to_vec())
     };
-    if clipboard.has(ContentFormat::Html) {
-        return clipboard
-            .get_html()
-            .map(|html| Some(Capture::Html(html, bitmap())))
-            .map_err(|e| e.to_string());
+    if clipboard.has(ContentFormat::Html)
+        && let Ok(html) = clipboard.get_html()
+        && !html.is_empty()
+    {
+        // Prefer the source application's plain text (including tabs and spaces)
+        // when there is no picture to preserve.
+        if mode == PasteMode::Match
+            && !clipboard.has(ContentFormat::Image)
+            && !html.split('<').skip(1).any(|tag| {
+                picture_tag(
+                    tag.split([' ', '\t', '\r', '\n', '/', '>'])
+                        .next()
+                        .unwrap_or_default(),
+                )
+            })
+            && let Ok(text) = clipboard.get_text()
+            && !text.is_empty()
+        {
+            return Ok(Some(Capture::Text(text)));
+        }
+        return Ok(Some(Capture::Html(html, bitmap())));
     }
-    if clipboard.has(ContentFormat::Image) {
-        return Ok(bitmap().map(Capture::Image));
+    if clipboard.has(ContentFormat::Image)
+        && let Some(bytes) = bitmap()
+    {
+        return Ok(Some(Capture::Image(bytes)));
     }
     if clipboard.has(ContentFormat::Rtf) {
         return clipboard
@@ -244,11 +288,16 @@ pub fn capture() -> Result<Option<Capture>, String> {
             .map(|text| Some(Capture::RtfFallback(text)))
             .map_err(|e| e.to_string());
     }
-    Ok(None)
+    Ok(clipboard.get_text().ok().map(Capture::Text))
 }
+
 impl Capture {
-    pub fn import(self, style: &TextStyle, width: f32) -> Result<Import, String> {
-        match self {
+    pub fn import(self, style: &TextStyle, width: f32, mode: PasteMode) -> Result<Import, String> {
+        let mut import = match self {
+            Self::Text(text) => Ok(Import {
+                content: plain_content(&text, style, width),
+                warnings: vec![],
+            }),
             Self::RtfFallback(text) => {
                 if text.is_empty() {
                     return Err(
@@ -271,7 +320,7 @@ impl Capture {
                     warnings: vec![],
                 })
             }
-            Self::Html(html, bitmap) => parse_html(&html, style, width, bitmap),
+            Self::Html(html, bitmap) => parse_html_mode(&html, width, bitmap, mode),
             Self::Image(bytes) => Ok(Import {
                 content: ClipboardContent {
                     text: String::new(),
@@ -279,9 +328,85 @@ impl Capture {
                 },
                 warnings: vec![],
             }),
+        }?;
+        if mode != PasteMode::Keep {
+            import.content = without_formatting(import.content, style, width, mode)?;
         }
+        Ok(import)
     }
 }
+
+/// Preserve order, including pictures between paragraphs. Table values become
+/// tab-separated text, never live formulas. Do not expose cropped-out pixels.
+pub(crate) fn without_formatting(
+    content: ClipboardContent,
+    style: &TextStyle,
+    width: f32,
+    mode: PasteMode,
+) -> Result<ClipboardContent, String> {
+    let mut blocks = Vec::new();
+    let mut lines = Vec::new();
+    for block in content.blocks {
+        match block {
+            Block::Paragraph(p) => lines.push(p.text()),
+            Block::Table(rows) => {
+                for row in rows {
+                    lines.push(
+                        row.iter()
+                            .map(Paragraph::text)
+                            .collect::<Vec<_>>()
+                            .join("\t"),
+                    );
+                }
+            }
+            Block::Image(mut image) if mode == PasteMode::Match => {
+                if !lines.is_empty() {
+                    blocks.extend(plain_content(&lines.join("\n"), style, width).blocks);
+                    lines.clear();
+                }
+                image.placement = Default::default();
+                image.effects = Default::default();
+                image.padding = Default::default();
+                image.comments.clear();
+                image.reactions.clear();
+                let (w, h) = image::ImageReader::new(std::io::Cursor::new(&image.data[..]))
+                    .with_guessed_format()
+                    .map_err(|e| e.to_string())?
+                    .into_dimensions()
+                    .map_err(|e| e.to_string())?;
+                if w == 0 || h == 0 || w > 8192 || h > 8192 {
+                    return Err("Unsupported image dimensions".into());
+                }
+                let [left, _, right, _] = image.visible_crop();
+                image.width = (w as f32 * 0.75).min(width.max(1.0) / (right - left));
+                image.height = image.width * h as f32 / w as f32;
+                blocks.push(Block::Image(image));
+            }
+            Block::PageBreak | Block::Rule => lines.push(String::new()),
+            Block::Image(_) => {}
+        }
+    }
+    let text = lines.join("\n");
+    if blocks.is_empty() {
+        if text.is_empty() || (mode == PasteMode::TextOnly && text.trim().is_empty()) {
+            return Err("No text to paste. Use Paste to insert a picture.".into());
+        }
+        return Ok(plain_content(&text, style, width));
+    }
+    if !lines.is_empty() {
+        blocks.extend(plain_content(&text, style, width).blocks);
+    }
+    let text = blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Paragraph(p) => Some(p.text()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(ClipboardContent { text, blocks })
+}
+
 fn image_block(data: Vec<u8>, name: &str, width: f32) -> Result<Block, String> {
     if data.len() > MAX_BYTES {
         return Err("Clipboard image exceeds 32 MiB".into());
@@ -309,6 +434,7 @@ struct Parser {
     paragraph: Paragraph,
     warnings: Vec<String>,
     bitmap: Option<Vec<u8>>,
+    mode: PasteMode,
     width: f32,
     preserve: bool,
     literal: bool,
@@ -438,6 +564,9 @@ impl Parser {
                 }
             }
         }
+        if self.mode == PasteMode::TextOnly && picture_tag(name) {
+            return;
+        }
         if matches!(name, "img" | "v:imagedata") {
             self.flush(false);
             let source = el.attr("src").unwrap_or("");
@@ -447,6 +576,9 @@ impl Parser {
                         .then(|| STANDARD.decode(body).ok())
                         .flatten()
                 })
+            } else if self.mode != PasteMode::Keep {
+                // A formatting-free paste never resolves external image references.
+                None
             } else if source.starts_with("file://") {
                 // Explicit local image references supplied by the clipboard owner.
                 let path = source
@@ -514,6 +646,7 @@ impl Parser {
                         paragraph: Paragraph::default(),
                         warnings: vec![],
                         bitmap: None,
+                        mode: self.mode,
                         width: self.width,
                         preserve: self.preserve,
                         literal: self.literal,
@@ -729,6 +862,16 @@ pub fn parse_html(
     width: f32,
     bitmap: Option<Vec<u8>>,
 ) -> Result<Import, String> {
+    let _ = style;
+    parse_html_mode(html, width, bitmap, PasteMode::Keep)
+}
+
+fn parse_html_mode(
+    html: &str,
+    width: f32,
+    bitmap: Option<Vec<u8>>,
+    mode: PasteMode,
+) -> Result<Import, String> {
     if html.len() > MAX_BYTES {
         return Err("Clipboard exceeds 32 MiB".into());
     }
@@ -761,6 +904,7 @@ pub fn parse_html(
         paragraph: Paragraph::default(),
         warnings: vec![],
         bitmap,
+        mode,
         width,
         preserve: false,
         literal: false,
@@ -771,9 +915,16 @@ pub fn parse_html(
     };
     // Rich representations carry their own formatting. The destination's bold/heading
     // typing state is only a fallback for plain text, never a cascade root.
-    let _ = style;
     parser.walk(*tree.root_element(), &TextStyle::default(), 0);
     parser.flush(false);
+    if parser.blocks.is_empty()
+        && mode != PasteMode::TextOnly
+        && let Some(bytes) = parser.bitmap.take()
+    {
+        parser
+            .blocks
+            .push(image_block(bytes, "Pasted image", width)?);
+    }
     format_diagrams(&mut parser.blocks, width);
     let text = parser
         .blocks
@@ -845,6 +996,95 @@ fn raster_svg(source: &str) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     use crate::engine::Editor;
+    #[test]
+    fn paste_modes_handle_native_images_and_mixed_html_without_duplicate_bitmaps() {
+        let style = TextStyle {
+            italic: true,
+            size: 16.0,
+            ..Default::default()
+        };
+        let png = include_bytes!("../assets/alphadocs-icon.png");
+        let html = "<h2>Title</h2><img src='cid:photo' width='12'><table><tr><td>One</td><td>Two</td></tr></table><p><b>End 😀</b></p>";
+        let capture = || Capture::Html(html.into(), Some(png.to_vec()));
+        let mut rich = capture()
+            .import(&style, 300., PasteMode::Keep)
+            .unwrap()
+            .content;
+        assert!(matches!(&rich.blocks[0],Block::Paragraph(p) if p.heading==2));
+        assert!(matches!(&rich.blocks[2], Block::Table(_)));
+        let Block::Image(i) = &mut rich.blocks[1] else {
+            panic!()
+        };
+        i.crop = Some([0.25, 0., 0.75, 1.]);
+        i.placement.flow = ImageFlow::Wrap;
+        i.padding.enabled = true;
+        i.effects.grayscale = true;
+        let source = serde_json::to_vec(&rich).unwrap();
+        let original = Capture::Native(source.clone())
+            .import(&style, 100., PasteMode::Keep)
+            .unwrap();
+        assert_eq!(original.content.blocks, rich.blocks);
+        for input in [capture(), Capture::Native(source.clone())] {
+            let result = input
+                .import(&style, 100., PasteMode::Match)
+                .unwrap()
+                .content;
+            assert_eq!(result.blocks.len(), 4);
+            assert_eq!(result.text, "Title\nOne\tTwo\nEnd 😀");
+            for b in &result.blocks {
+                if let Block::Paragraph(p) = b {
+                    assert_eq!(p.heading, 0);
+                    assert!(p.chars.iter().all(|c| *c.style == style));
+                }
+            }
+            let Block::Image(i) = &result.blocks[1] else {
+                panic!()
+            };
+            assert_eq!(&*i.data, png.as_slice());
+            assert!(i.visible_size().0 <= 100.);
+            assert_eq!(i.effects, ImageEffects::default());
+            assert!(!i.padding.enabled);
+            assert_eq!(i.placement, ImagePlacement::default());
+        }
+        let clean = Capture::Native(source)
+            .import(&style, 100., PasteMode::Match)
+            .unwrap();
+        assert!(
+            matches!(&clean.content.blocks[1], Block::Image(i) if i.crop==Some([0.25,0.,0.75,1.]))
+        );
+        let text = capture().import(&style, 100., PasteMode::TextOnly).unwrap();
+        assert_eq!(text.content.text, "Title\nOne\tTwo\nEnd 😀");
+        assert!(
+            text.content
+                .blocks
+                .iter()
+                .all(|b| matches!(b, Block::Paragraph(_)))
+        );
+        for input in [
+            Capture::Image(png.to_vec()),
+            Capture::Html("<html></html>".into(), Some(png.to_vec())),
+        ] {
+            let import = input.import(&style, 100., PasteMode::Match).unwrap();
+            assert!(matches!(
+                import.content.blocks.as_slice(),
+                [Block::Image(_)]
+            ));
+        }
+        assert!(
+            Capture::Image(png.to_vec())
+                .import(&style, 100., PasteMode::TextOnly)
+                .is_err()
+        );
+        assert!(
+            Capture::Html(
+                "<p><img src='cid:a'></p><p><img src='cid:b'></p>".into(),
+                None
+            )
+            .import(&style, 100., PasteMode::TextOnly)
+            .is_err()
+        );
+    }
+
     #[test]
     fn diagrams_keep_spaces_use_measured_monospace_and_fit_the_page() {
         let diagram = format!(

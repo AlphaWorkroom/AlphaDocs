@@ -103,27 +103,18 @@ impl AlphaDocs {
             let events = ctx.input(|i| i.events.clone());
             let copy = events.iter().any(|e| matches!(e, Event::Copy | Event::Cut));
             let cut = events.iter().any(|e| matches!(e, Event::Cut)) && !self.session.viewing;
-            if copy && let Some(Block::Image(image)) = self.session.editor.doc.blocks.get(block) {
-                let text = image.name.clone();
-                self.clipboard = Some(ClipboardContent {
-                    text: text.clone(),
-                    blocks: vec![Block::Image(image.clone())],
-                });
-                if self
-                    .clipboard
-                    .as_ref()
-                    .is_none_or(|f| crate::clipboard::write(f).is_err())
-                {
-                    ctx.copy_text(text);
-                }
+            if copy {
+                self.copy_selection(ctx, cut);
                 ctx.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Copy | Event::Cut)));
+                if cut {
+                    return;
+                }
             }
             let delete = !self.session.viewing
-                && (cut
-                    || ctx.input_mut(|i| {
-                        i.consume_key(egui::Modifiers::NONE, Key::Delete)
-                            || i.consume_key(egui::Modifiers::NONE, Key::Backspace)
-                    }));
+                && ctx.input_mut(|i| {
+                    i.consume_key(egui::Modifiers::NONE, Key::Delete)
+                        || i.consume_key(egui::Modifiers::NONE, Key::Backspace)
+                });
             let replace =
                 !self.session.viewing && events.iter().any(|e| matches!(e, Event::Text(_)));
             if delete || replace {
@@ -192,7 +183,9 @@ impl AlphaDocs {
                     }
                 }
                 Event::Paste(t) if !self.session.viewing => {
-                    self.paste_plain |= ctx.input(|i| i.modifiers.shift);
+                    if ctx.input(|i| i.modifiers.shift) {
+                        self.paste_mode = PasteMode::Match;
+                    }
                     self.paste_text(&t);
                     edited = true;
                 }
@@ -305,7 +298,13 @@ impl AlphaDocs {
                                 .paragraph_format(|p| p.list = ListKind::Check),
                             Key::Backslash => self.execute(Action::Clear, ctx),
                             Key::K => self.execute(Action::Link, ctx),
-                            Key::V => self.paste_plain = shift,
+                            Key::V => {
+                                self.paste_mode = if shift {
+                                    PasteMode::Match
+                                } else {
+                                    PasteMode::Keep
+                                }
+                            }
                             Key::Enter => self.execute(Action::Break, ctx),
                             Key::L if shift => self
                                 .session

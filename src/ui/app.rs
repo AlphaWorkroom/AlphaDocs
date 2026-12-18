@@ -12,6 +12,7 @@ mod editable_object_ui;
 mod emoji_picker;
 mod exporting;
 mod feature_search;
+mod font_picker;
 mod grammar_review;
 mod help;
 mod homepage;
@@ -39,6 +40,7 @@ mod tools_tests;
 mod updating;
 mod voice;
 use crate::{
+    clipboard::PasteMode,
     compat,
     engine::ClipboardContent,
     fonts,
@@ -102,7 +104,7 @@ enum Action {
     Redo,
     Cut,
     Copy,
-    Paste,
+    Paste(PasteMode),
     SelectAll,
     Find,
     Page,
@@ -192,13 +194,12 @@ pub struct AlphaDocs {
     nonprinting: bool,
     fullscreen: bool,
     ime_preedit: String,
-    paste_plain: bool,
+    paste_mode: PasteMode,
     history_files: Vec<PathBuf>,
     delete_id: Option<String>,
     action: Option<Action>,
     message: String,
     clipboard: Option<ClipboardContent>,
-    font_search: String,
     find_focus: bool,
     find_cache: Option<FindCache>,
     automatic_spelling: automatic_spelling::AutomaticSpelling,
@@ -374,13 +375,12 @@ impl AlphaDocs {
             nonprinting: false,
             fullscreen: false,
             ime_preedit: String::new(),
-            paste_plain: false,
+            paste_mode: PasteMode::Keep,
             history_files: vec![],
             delete_id: None,
             action: None,
             message: String::new(),
             clipboard: None,
-            font_search: String::new(),
             find_focus: false,
             find_cache: None,
             automatic_spelling: Default::default(),
@@ -426,49 +426,87 @@ impl AlphaDocs {
         self.action = Some(a);
     }
     fn copy_selection(&mut self, ctx: &Context, cut: bool) {
-        if !self.session.editor.selected() {
+        let fragment = if let Some(Block::Image(image)) = self
+            .image_block
+            .and_then(|i| self.session.editor.doc.blocks.get(i))
+        {
+            ClipboardContent {
+                text: image.name.clone(),
+                blocks: vec![Block::Image(image.clone())],
+            }
+        } else if self.session.editor.selected() {
+            self.session.editor.copy_fragment()
+        } else {
             return;
-        }
-        let fragment = self.session.editor.copy_fragment();
+        };
         if crate::clipboard::write(&fragment).is_err() {
             ctx.copy_text(fragment.text.clone());
         }
         self.clipboard = Some(fragment);
         if cut && !self.session.viewing {
-            self.session.editor.delete_selection();
-        }
-    }
-    fn paste_text(&mut self, text: &str) {
-        if !self.paste_plain && self.paste_native() {
-        } else if !self.paste_plain
-            && let Some(fragment) = self.clipboard.as_ref().filter(|f| f.text == text)
-        {
-            self.session
-                .editor
-                .paste_fragment_replacing_image(fragment, self.image_block);
-        } else if !text.is_empty() {
-            if self.image_block.is_some() || crate::clipboard::box_diagram(text) {
-                let page = &self.session.editor.doc.page;
-                let columns = page.columns.max(1) as f32;
-                let content = crate::clipboard::plain_content(
-                    text,
-                    &self.session.editor.typing,
-                    (page.size().0
-                        - page.margins[2]
-                        - page.margins[3]
-                        - page.column_gap * (columns - 1.0))
-                        / columns,
-                );
-                self.session
-                    .editor
-                    .paste_fragment_replacing_image(&content, self.image_block);
+            if let Some(block) = self.image_block.take() {
+                self.session.editor.delete_image(block);
+                self.image_selection_id = None;
+                self.image_resize = None;
+                self.refocus = true;
             } else {
-                self.session
-                    .editor
-                    .paste(&crate::clipboard::arrow_text(text), true);
+                self.session.editor.delete_selection();
             }
         }
-        self.paste_plain = false;
+    }
+    fn paste_width(&self) -> f32 {
+        let page = &self.session.editor.doc.page;
+        let columns = page.columns.max(1) as f32;
+        ((page.size().0 - page.margins[2] - page.margins[3] - page.column_gap * (columns - 1.0))
+            / columns)
+            .max(1.0)
+    }
+    fn paste_text(&mut self, text: &str) {
+        let mode = std::mem::take(&mut self.paste_mode);
+        if self.paste_native(mode) {
+            return;
+        }
+        if let Some(fragment) = self
+            .clipboard
+            .as_ref()
+            .filter(|f| !text.is_empty() && f.text == text)
+        {
+            let fragment = if mode == PasteMode::Keep {
+                fragment.clone()
+            } else {
+                match crate::clipboard::without_formatting(
+                    fragment.clone(),
+                    &self.session.editor.typing,
+                    self.paste_width(),
+                    mode,
+                ) {
+                    Ok(fragment) => fragment,
+                    Err(error) => {
+                        self.status = error;
+                        return;
+                    }
+                }
+            };
+            self.apply_paste(fragment, mode, vec![]);
+        } else if !text.is_empty() {
+            self.paste_unstyled_text(text, mode);
+        } else {
+            self.status = "No supported clipboard content to paste".into();
+        }
+    }
+    fn paste_unstyled_text(&mut self, text: &str, mode: PasteMode) {
+        if self.image_block.is_some() || crate::clipboard::box_diagram(text) {
+            let content = crate::clipboard::plain_content(
+                text,
+                &self.session.editor.typing,
+                self.paste_width(),
+            );
+            self.apply_paste(content, mode, vec![]);
+        } else {
+            self.session
+                .editor
+                .paste(&crate::clipboard::arrow_text(text), true);
+        }
     }
     fn load(&mut self, doc: Document, file: Option<PathBuf>) {
         self.proof_state = None;
@@ -856,7 +894,7 @@ impl AlphaDocs {
                     | Action::Redo
                     | Action::AutocorrectAll
                     | Action::Cut
-                    | Action::Paste
+                    | Action::Paste(_)
                     | Action::Table(..)
                     | Action::Break
                     | Action::Rule
@@ -942,9 +980,18 @@ impl AlphaDocs {
             Action::Cut => {
                 self.copy_selection(ctx, true);
             }
-            Action::Paste => {
-                if !self.paste_native() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            Action::Paste(mode) => {
+                self.paste_mode = mode;
+                #[cfg(not(test))]
+                self.paste_text("");
+                #[cfg(test)]
+                {
+                    let text = self
+                        .clipboard
+                        .as_ref()
+                        .map(|c| c.text.clone())
+                        .unwrap_or_default();
+                    self.paste_text(&text);
                 }
                 self.refocus = true;
             }
@@ -1304,25 +1351,15 @@ impl AlphaDocs {
                     self.queue(Action::Redo);
                 }
                 ui.separator();
-                for (label, key, a, enabled) in [
-                    (
-                        "Cut",
-                        "Ctrl+X",
-                        Action::Cut,
-                        self.session.editor.selected() && !self.session.viewing,
-                    ),
-                    (
-                        "Copy",
-                        "Ctrl+C",
-                        Action::Copy,
-                        self.session.editor.selected(),
-                    ),
-                    ("Paste", "Ctrl+V", Action::Paste, !self.session.viewing),
-                    ("Select all", "Ctrl+A", Action::SelectAll, true),
-                ] {
-                    if menu(ui, label, key, enabled) {
-                        self.queue(a);
-                    }
+                if let Some(action) = clipboard_menu(
+                    ui,
+                    self.session.editor.selected() || self.image_block.is_some(),
+                    !self.session.viewing,
+                ) {
+                    self.queue(action);
+                }
+                if menu(ui, "Select all", "Ctrl+A", true) {
+                    self.queue(Action::SelectAll);
                 }
                 ui.separator();
                 if menu(
@@ -1872,32 +1909,11 @@ impl AlphaDocs {
                 };
                 dropdown(ui, &style_label, |ui| app.styles(ui));
                 ui.separator();
-                let mut font = app.session.editor.typing.font.clone();
-                egui::ComboBox::from_id_salt("font")
-                    .selected_text(&font)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .width(125.0)
-                    .height(360.0)
-                    .show_ui(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut app.font_search)
-                                .hint_text("Search installed fonts")
-                                .desired_width(220.0),
-                        );
-                        ui.separator();
-                        let filter = app.font_search.to_lowercase();
-                        for name in fonts::families()
-                            .iter()
-                            .filter(|name| name.to_lowercase().contains(&filter))
-                        {
-                            if ui.selectable_value(&mut font, name.clone(), name).clicked() {
-                                ui.close();
-                            }
-                        }
-                    });
-                if font != app.session.editor.typing.font {
-                    app.session.editor.format(|s| s.font = font.clone());
-                    app.refocus = true;
+                let current = app.session.editor.typing.font.clone();
+                if let Some(font) = app.font_picker(ui, "font", &current)
+                    && font != current
+                {
+                    app.session.editor.format(|s| s.font.clone_from(&font));
                 }
                 ui.separator();
                 let mut size = app.session.editor.typing.size;
@@ -2641,6 +2657,13 @@ impl AlphaDocs {
                                 popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(true)));
                             }
                             popup.show(|ui| {
+                                if let Some(command) =
+                                    clipboard_menu(ui, true, !self.session.viewing)
+                                {
+                                    image_clicked = Some(*block);
+                                    self.action = Some(command);
+                                }
+                                ui.separator();
                                 let mut action = image_controls::ImageAction::default();
                                 image_controls::flow_menu(
                                     ui,
@@ -3243,19 +3266,12 @@ impl AlphaDocs {
                             }
                             ui.separator();
                         }
-                        if menu(
+                        if let Some(action) = clipboard_menu(
                             ui,
-                            "Cut",
-                            "Ctrl+X",
-                            self.session.editor.selected() && !self.session.viewing,
+                            self.session.editor.selected(),
+                            !self.session.viewing,
                         ) {
-                            self.action = Some(Action::Cut);
-                        }
-                        if menu(ui, "Copy", "Ctrl+C", self.session.editor.selected()) {
-                            self.action = Some(Action::Copy);
-                        }
-                        if menu(ui, "Paste", "Ctrl+V", !self.session.viewing) {
-                            self.action = Some(Action::Paste);
+                            self.action = Some(action);
                         }
                         ui.separator();
                         if menu(ui, "Turn into checklist", "", !self.session.viewing) {
@@ -3902,6 +3918,37 @@ fn table_structure_commands(
     }
     changed
 }
+fn clipboard_menu(ui: &mut Ui, selected: bool, editable: bool) -> Option<Action> {
+    let mut chosen = None;
+    for (label, shortcut, action, enabled) in [
+        ("Cut", "Ctrl+X", Action::Cut, selected && editable),
+        ("Copy", "Ctrl+C", Action::Copy, selected),
+        (
+            "Paste with formatting",
+            "Ctrl+V",
+            Action::Paste(PasteMode::Keep),
+            editable,
+        ),
+        (
+            "Paste without formatting",
+            "Ctrl+Shift+V",
+            Action::Paste(PasteMode::Match),
+            editable,
+        ),
+        (
+            "Paste text only",
+            "",
+            Action::Paste(PasteMode::TextOnly),
+            editable,
+        ),
+    ] {
+        if menu(ui, label, shortcut, enabled) {
+            chosen = Some(action);
+        }
+    }
+    chosen
+}
+
 fn menu(ui: &mut Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
     menu_width(ui, label, shortcut, enabled, 302.0)
 }
@@ -3948,9 +3995,9 @@ fn menu_width(ui: &mut Ui, label: &str, shortcut: &str, enabled: bool, width: f3
         Some(Icon::Suggest)
     } else if label.starts_with("eSignature") {
         Some(Icon::Edit)
-    } else if label.contains("(.") {
+    } else if label.contains("(.") || label == "Paste with formatting" {
         Some(Icon::Document)
-    } else if label == "Make a copy" {
+    } else if label == "Make a copy" || label == "Copy" {
         Some(Icon::Copy)
     } else if label.starts_with("Share") {
         Some(Icon::Share)

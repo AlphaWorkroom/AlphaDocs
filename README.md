@@ -31,7 +31,7 @@ The Windows installer requires .NET Framework 4.8. Downloads include the app, it
 
 ## Features
 
-New in 0.1.19 — Choose a local network for nearby sharing and a regional English dictionary for spelling and grammar. Autocorrect now waits for completed words, and document tabs have clearer titles and a separate scrollbar. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [recovery and large-document QA](docs/QA_STAGE40.md).
+New in 0.1.20 — Find your five most recently used fonts at the top of the menu. Choose whether to keep formatting, match surrounding text while keeping pictures, or paste text only. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [recovery and large-document QA](docs/QA_STAGE40.md).
 
 
 ### Multiple documents. One window.

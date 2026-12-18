@@ -182,16 +182,8 @@ impl AlphaDocs {
                         **text = crate::engine::edit_drawing_text(text, &draft.text);
                     }
                     ui.horizontal(|ui| {
-                        let mut font = text.style.font.clone();
-                        egui::ComboBox::from_id_salt("drawing_font")
-                            .selected_text(&font)
-                            .height(220.0)
-                            .show_ui(ui, |ui| {
-                                for name in fonts::families() {
-                                    ui.selectable_value(&mut font, name.clone(), name);
-                                }
-                            });
-                        if font != text.style.font {
+                        if let Some(font) = self.font_picker(ui, "drawing_font", &text.style.font)
+                            && font != text.style.font {
                             text.style.font = font.clone();
                             for ch in &mut text.chars { ch.style.font = font.clone(); }
                         }
