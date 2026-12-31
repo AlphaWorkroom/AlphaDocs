@@ -3806,6 +3806,49 @@ fn failed_document_open_is_visible_from_home_and_editor_without_replacing_work()
 }
 
 #[test]
+fn counts_follow_measured_pages_and_partial_unicode_selections() {
+    let (ctx, mut app) = editor();
+    app.session.editor.doc.blocks = vec![
+        Block::Paragraph(Paragraph::from_text("Café blue")),
+        Block::PageBreak,
+        Block::Paragraph(Paragraph::from_text("One two three")),
+    ];
+    app.prefs.page_words = true;
+    for _ in 0..2 {
+        image_frame(&ctx, &mut app, vec![]);
+    }
+    assert_eq!(app.count_label(1), "2 on page · 5 total");
+    app.session.editor.place(
+        Position {
+            address: Address::default(),
+            offset: 2,
+        },
+        false,
+    );
+    app.session.editor.place(
+        Position {
+            address: Address {
+                block: 2,
+                ..Default::default()
+            },
+            offset: 3,
+        },
+        true,
+    );
+    assert_eq!(app.count_label(2), "3 selected · 3 on page · 5 total");
+    app.prefs.page_words = false;
+    assert_eq!(app.count_label(2), "3 selected · 5 words");
+    app.session.editor.doc.tabs.push(ContentTab {
+        id: "other".into(),
+        title: "Other".into(),
+        blocks: vec![Block::Paragraph(Paragraph::from_text("Two more"))].into(),
+    });
+    app.content_cache = Default::default();
+    app.refresh_content_cache();
+    assert_eq!(app.count_label(2), "3 selected · 7 words");
+}
+
+#[test]
 fn homepage_search_and_actions_stay_separate_during_narrow_resizes_and_accept_input() {
     for theme in [Theme::Light, Theme::Dark] {
         let ctx = Context::default();

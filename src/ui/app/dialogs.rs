@@ -66,6 +66,10 @@ match dialog{
         Dialog::Count=>{
 ui.label(RichText::new("Word count").size(24.0));
 ui.add_space(24.0);
+if self.session.editor.doc.tabs.len()>1 {
+    ui.label(format!("Whole document · {} words",self.content_cache.counts.0));
+    ui.label("Current tab");
+}
 let(w,
 c,
 n)=self.session.editor.doc.counts();

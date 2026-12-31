@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.21
+
+- **Offline dictionary and thesaurus** — Select a word, right-click **Look up word and synonyms**, then choose a suggestion to replace it. AlphaDocs keeps the text formatting and supports Undo. Open **Tools → Dictionary** for definitions, examples where available, synonyms, antonyms and related words.
+- **Word finder** — Search descriptions, letter patterns, anagrams, rhymes and similar sounds. Filter by word class or length and prioritise frequent words. Pronunciations use US English ARPAbet. Reverse lookup matches words in definitions.
+- **Optional extended dictionary** — Open **Tools → Preferences → General** to download historical definitions and word origins from Webster’s Unabridged Dictionary (about 29 MB). After installation, dictionary searches work offline. Online lookup remains a separate, explicit action.
+- **Spelling and word counts** — Expanded vocabulary for names, fabrics, literary terms, place names and abbreviations. The status bar shows selected words and totals across tabs. Turn on **View → Show current page word count** for the page containing the cursor.
+- **Appearance** — Aligned the homepage buttons and added a checkmark beside the selected theme.
+
 ## 0.1.20
 
 - **Recently used fonts** appear at the top of the font menu. AlphaDocs remembers your last five choices across sessions, including fonts picked for text boxes and shapes.

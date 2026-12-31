@@ -31,7 +31,11 @@ The Windows installer requires .NET Framework 4.8. Downloads include the app, it
 
 ## Features
 
-New in 0.1.20 — Find your five most recently used fonts at the top of the menu. Choose whether to keep formatting, match surrounding text while keeping pictures, or paste text only. See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [recovery and large-document QA](docs/QA_STAGE40.md).
+New in 0.1.21 — Select a word and right-click **Look up word and synonyms** to replace it with formatting intact. **Tools → Dictionary** also searches by description, letters, rhyme or sound. The offline dictionary includes [WordNet](https://wordnet.princeton.edu/) and [CMUdict](https://github.com/cmusphinx/cmudict). [Source notices](assets/proofing/lexicon-notices.txt) are also available in the dictionary panel.
+
+In **Tools → Preferences → General**, download the optional [Webster’s Unabridged Dictionary](https://www.gutenberg.org/ebooks/29765) for historical entries and etymologies. This adds about 29 MB and leaves automatic spelling decisions separate. Use Dictionary mode with Any word class to read these entries.
+
+See the [editor audit and compatibility limits](docs/EDITOR_COMPATIBILITY.md) and [recovery and large-document QA](docs/QA_STAGE40.md).
 
 
 ### Multiple documents. One window.

@@ -106,10 +106,12 @@ impl AlphaDocs {
                     ui.label(RichText::new("Updates results as you edit table values. Undo restores the edited value and its results together. When off, use Recalculate table from the cell menu.").size(12.0).color(p.muted));
                 });
                 ui.add_space(14.0);
+                self.dictionary_preferences(ui);
                 ui.label("Appearance");ui.horizontal(|ui|{for (t,label) in [(Theme::System,"System"),(Theme::Light,"Light"),(Theme::Dark,"Dark")] {ui.radio_value(&mut self.prefs.theme,t,label);}});
                 checkbox(ui,&mut self.prefs.outline,"Show document outline",p);
                 checkbox(ui,&mut self.prefs.ruler,"Show ruler",p);
                 checkbox(ui,&mut self.prefs.counts,"Display word count while typing",p);
+                if self.prefs.counts {checkbox(ui,&mut self.prefs.page_words,"Show current page word count beside total",p);}
                 ui.add_space(14.0);ui.separator();ui.label("While typing · off until you enable them");
                 checkbox(ui,&mut self.prefs.typing.capitalize,"Automatically capitalize sentence starts",p);
                 checkbox(ui,&mut self.prefs.typing.smart_quotes,"Use smart quotes",p);

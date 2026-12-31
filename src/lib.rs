@@ -25,4 +25,5 @@ pub mod ui;
 pub mod updater;
 pub mod updates;
 
+mod lexicon;
 pub mod writing;

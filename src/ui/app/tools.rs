@@ -1,4 +1,6 @@
 use super::*;
+use crate::lexicon;
+mod lookup;
 use crate::writing::{self, Citation, CitationStyle};
 use std::sync::mpsc::{self, Receiver};
 
@@ -40,6 +42,7 @@ impl Tool {
 enum Output {
     Document(Box<Document>),
     Definition(String),
+    Local(Box<lexicon::Results>),
 }
 struct Job {
     source: (String, String, u64),
@@ -52,6 +55,7 @@ pub(super) struct Tools {
     error: String,
     query: String,
     definition: String,
+    lookup: lookup::Lookup,
     comparison: Option<Document>,
     attribution: String,
     source: usize,
@@ -153,10 +157,7 @@ impl AlphaDocs {
                 self.image_options_open = false;
                 self.comments_open = false;
                 if tool == Tool::Dictionary {
-                    let q = self.session.editor.selected_text();
-                    if !q.trim().is_empty() {
-                        self.tools.query = q.trim().into();
-                    }
+                    self.start_lookup();
                 }
             }
             Tool::Translate => {
@@ -200,10 +201,15 @@ impl AlphaDocs {
         });
     }
     pub(super) fn poll_tools(&mut self, ctx: &Context) {
+        self.poll_download(ctx);
+        if self.tools.lookup.pending && self.tools.job.is_none() {
+            self.search_offline(ctx);
+        }
         let Some(job) = self.tools.job.take() else {
             return;
         };
         match job.receiver.try_recv() {
+            Ok(Ok(Output::Local(results))) => self.tools.lookup.results = Some(results),
             Ok(Ok(Output::Definition(text))) => self.tools.definition = text,
             Ok(Ok(Output::Document(doc))) => {
                 if job.source != self.tool_source() {
@@ -254,14 +260,7 @@ impl AlphaDocs {
                         ui.add_space(16.0);ui.label("Applies to the whole document, including all content tabs. Counts measured body text lines; table cells, images and running text are excluded. A left gutter of at least ¼ inch is needed for visible numbers.");
                         if self.session.editor.doc.page.pageless {ui.label(RichText::new("Switch to Pages in Page setup to display line numbers.").color(p.accent));}
                     },
-                    Tool::Dictionary=>{
-                        ui.label("English dictionary · online");
-                        let r=ui.add(egui::TextEdit::singleline(&mut self.tools.query).hint_text("Search for a word").char_limit(80).desired_width(280.0));
-                        let enter=r.lost_focus()&&ui.input(|i|i.key_pressed(Key::Enter));
-                        if (ui.add_enabled(self.tools.job.is_none(),egui::Button::new("Search")).clicked()||enter)&&self.tools.job.is_none(){let q=self.tools.query.trim().to_owned();self.tool_job(ui.ctx(),move||writing::dictionary(&q).map(Output::Definition));}
-                        ui.add_space(8.0);ui.label(RichText::new("Search sends only this word to Free Dictionary API, with English Wiktionary as a fallback. No background lookups.").size(12.0).color(p.muted));
-                        ui.separator();ui.label(&self.tools.definition);
-                    },_=>{}
+                    Tool::Dictionary=>{self.lookup_panel(ui);},_=>{}
                 }
                 if self.tools.job.is_some(){ui.spinner();ui.label("Working…");}
                 if !self.tools.error.is_empty(){ui.colored_label(p.accent,&self.tools.error);}

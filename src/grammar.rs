@@ -385,6 +385,26 @@ impl Editor {
 mod tests {
     use super::*;
     #[test]
+    fn english_names_fabric_and_clock_times() {
+        let mut e = Editor::new(Document::new("Review"));
+        e.insert("Rebecca wore georgette at 3 p.m. and Georgette arrived at 8 a.m.");
+        for language in [
+            proofing::English::Australian,
+            proofing::English::American,
+            proofing::English::British,
+        ] {
+            let settings = autocorrect::Settings {
+                language,
+                ..Default::default()
+            };
+            let changes = review(&e.doc, &[], &settings, &|| false).unwrap();
+            assert!(changes.is_empty(), "{changes:?}");
+            assert!(language.correctly_spelled("Rebecca's"));
+            assert!(!language.correctly_spelled("qzxqzz"));
+        }
+    }
+
+    #[test]
     fn review_matches_red_underlines_and_respects_exceptions() {
         let mut e = Editor::new(Document::new("Review"));
         e.insert("I didnt care about awhatveer happened. I didnt mind.");

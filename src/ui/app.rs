@@ -247,6 +247,15 @@ struct DocumentContentCache {
     text: String,
     counts: (usize, usize, usize),
     headings: Vec<(Address, u8, String)>,
+    words: Vec<(Position, usize)>,
+    page_counts: Vec<usize>,
+    inactive: HashMap<String, (SharedVec<Block>, usize)>,
+    selected: Option<(
+        Position,
+        Position,
+        Option<crate::engine::TableSelection>,
+        usize,
+    )>,
 }
 struct FindCache {
     document: String,
@@ -806,6 +815,7 @@ impl AlphaDocs {
         // rasterized through the current atlas, so atlas resets do not invalidate
         // unchanged physical page measurements.
         self.sync_image_selection();
+        self.content_cache.page_counts.clear();
         self.layout = Some(Layout::measure_cached(
             ctx,
             &self.session.editor.doc,
@@ -863,9 +873,58 @@ impl AlphaDocs {
         {
             return;
         }
-        let text = editor.doc.text();
+        let mut text = String::new();
+        let mut words = Vec::new();
+        for (index, address) in editor.doc.addresses().into_iter().enumerate() {
+            let Some(p) = editor.doc.paragraph(address) else {
+                continue;
+            };
+            if index > 0 {
+                text.push('\n');
+            }
+            let start = text.len();
+            text.extend(p.chars.iter().map(|c| c.ch));
+            let paragraph = &text[start..];
+            let (mut byte, mut offset) = (0, 0);
+            for (at, word) in paragraph.unicode_word_indices() {
+                offset += paragraph[byte..at].chars().count();
+                let pos = Position { address, offset };
+                offset += word.chars().count();
+                words.push((pos, offset));
+                byte = at + word.len();
+            }
+        }
+        let mut inactive = std::mem::take(&mut self.content_cache.inactive);
+        inactive.retain(|id, _| {
+            editor
+                .doc
+                .tabs
+                .iter()
+                .any(|tab| tab.id == *id && !tab.blocks.is_empty())
+        });
+        let mut total = words.len();
+        for tab in editor.doc.tabs.iter().filter(|tab| !tab.blocks.is_empty()) {
+            if let Some((blocks, n)) = inactive.get(&tab.id)
+                && blocks == &tab.blocks
+            {
+                total += n;
+                continue;
+            }
+            let count = |p: &Paragraph| p.text().unicode_words().count();
+            let n: usize = tab
+                .blocks
+                .iter()
+                .map(|block| match block {
+                    Block::Paragraph(p) => count(p),
+                    Block::Table(rows) => rows.iter().flatten().map(count).sum(),
+                    _ => 0,
+                })
+                .sum();
+            inactive.insert(tab.id.clone(), (tab.blocks.clone(), n));
+            total += n;
+        }
         let counts = (
-            text.unicode_words().count(),
+            total,
             text.chars().count(),
             text.chars().filter(|c| !c.is_whitespace()).count(),
         );
@@ -884,7 +943,72 @@ impl AlphaDocs {
             text,
             counts,
             headings,
+            words,
+            inactive,
+            ..Default::default()
         };
+    }
+    fn count_label(&mut self, page: usize) -> String {
+        let cache = &mut self.content_cache;
+        let editor = &self.session.editor;
+        let total = cache.counts.0;
+        let mut label = format!("{total} words");
+        if self.prefs.page_words
+            && let Some(layout) = &self.layout
+        {
+            if cache.page_counts.is_empty() {
+                cache.page_counts.resize(layout.pages, 0);
+                // A wrapped word belongs to the page containing its first character.
+                for line in &layout.lines {
+                    let at = |offset| {
+                        cache.words.partition_point(|(pos, _)| {
+                            *pos < Position {
+                                address: line.address,
+                                offset,
+                            }
+                        })
+                    };
+                    cache.page_counts[line.page] += at(line.end) - at(line.start);
+                }
+            }
+            if let Some(n) = cache.page_counts.get(page - 1) {
+                label = format!("{n} on page · {total} total");
+            }
+        }
+        let (start, end) = editor.range();
+        let cells = editor.table_selection();
+        if start != end || cells.is_some() {
+            let count = match cache.selected {
+                Some((a, b, c, n)) if (a, b, c) == (start, end, cells) => n,
+                _ => {
+                    let n = if cells.is_some() {
+                        editor
+                            .selected_table_cell_addresses()
+                            .iter()
+                            .map(|address| {
+                                cache.words.partition_point(|(p, _)| p.address <= *address)
+                                    - cache.words.partition_point(|(p, _)| p.address < *address)
+                            })
+                            .sum()
+                    } else {
+                        let first = cache.words.partition_point(|(p, last)| {
+                            Position {
+                                address: p.address,
+                                offset: *last,
+                            } <= start
+                        });
+                        cache
+                            .words
+                            .partition_point(|(p, _)| *p < end)
+                            .saturating_sub(first)
+                    };
+                    cache.selected = Some((start, end, cells, n));
+                    n
+                }
+            };
+            label = format!("{count} selected · {label}");
+        }
+        label
     }
     fn execute(&mut self, a: Action, ctx: &Context) {
         if self.session.viewing
@@ -1180,10 +1304,20 @@ impl AlphaDocs {
             (Theme::Light, "Light"),
             (Theme::Dark, "Dark"),
         ] {
-            if ui
-                .selectable_value(&mut self.prefs.theme, t, name)
-                .clicked()
-            {
+            let clicked = menu_width(ui, name, "", true, 178.0);
+            if self.prefs.theme == t {
+                let center = ui.min_rect().left_bottom() + vec2(15., -16.);
+                ui.painter().add(egui::Shape::line(
+                    vec![
+                        center + vec2(-6., 0.),
+                        center + vec2(-2., 4.),
+                        center + vec2(6., -5.),
+                    ],
+                    Stroke::new(2., self.palette.accent),
+                ));
+            }
+            if clicked {
+                self.prefs.theme = t;
                 let _ = persistence::save_preferences(&self.prefs);
                 ui.close();
             }
@@ -1393,8 +1527,11 @@ impl AlphaDocs {
                 ui.checkbox(&mut self.prefs.ruler, "Show ruler");
                 ui.checkbox(&mut self.nonprinting, "Show non-printing characters");
                 ui.checkbox(&mut self.prefs.counts, "Display word count while typing");
+                if self.prefs.counts {
+                    ui.checkbox(&mut self.prefs.page_words, "Show current page word count");
+                }
                 ui.checkbox(&mut self.comments_resolved, "Show resolved comments");
-                ui.menu_button("Appearance", |ui| self.appearance(ui));
+                submenu(ui, "Appearance", Icon::Theme, |ui| self.appearance(ui));
                 if menu(ui, "Full screen", "F11", true) {
                     self.fullscreen = !self.fullscreen;
                     ui.ctx()
@@ -2140,11 +2277,8 @@ impl AlphaDocs {
                     );
                     if self.prefs.counts {
                         ui.separator();
-                        let words = self.content_cache.counts.0;
-                        if ui
-                            .link(RichText::new(format!("{words} words")).size(12.0))
-                            .clicked()
-                        {
+                        let label = self.count_label(page);
+                        if ui.link(RichText::new(label).size(12.0)).clicked() {
                             self.queue(Action::Count);
                         }
                     }
@@ -3227,6 +3361,12 @@ impl AlphaDocs {
                         if let Some(url) = &self.context_link {
                             if menu(ui, "Open to link", "", true) {
                                 ctx.open_url(egui::OpenUrl::new_tab(url.clone()));
+                            }
+                            ui.separator();
+                        }
+                        if self.session.editor.has_scalar_selection() {
+                            if menu(ui, "Look up word and synonyms", "Ctrl+Shift+Y", true) {
+                                self.action = Some(Action::Tool(tools::Tool::Dictionary));
                             }
                             ui.separator();
                         }

@@ -35,14 +35,25 @@ fn header(app: &mut AlphaDocs, ui: &mut Ui) {
             ))
             .layout(UiLayout::right_to_left(Align::Center)),
     );
-    let appearance = actions_ui
-        .menu_button("Appearance", |ui| app.appearance(ui))
-        .response;
-    let about = actions_ui.button("About");
+    actions_ui.spacing_mut().item_spacing.x = 10.0;
+    let action = |ui: &mut Ui, label: &str| {
+        ui.add(
+            egui::Button::new(RichText::new(label).color(p.accent))
+                .min_size(vec2(80.0, 40.0))
+                .corner_radius(20)
+                .fill(p.toolbar),
+        )
+    };
+    actions_ui.spacing_mut().button_padding.x = 16.0;
+    let appearance = action(&mut actions_ui, "Appearance");
+    egui::Popup::menu(&appearance)
+        .gap(6.0)
+        .show(|ui| app.appearance(ui));
+    let about = action(&mut actions_ui, "About");
     if about.clicked() {
         app.queue(Action::About);
     }
-    let join = actions_ui.button("Join session");
+    let join = action(&mut actions_ui, "Join session");
     if join.clicked() {
         app.queue(Action::Share);
     }

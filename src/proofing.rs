@@ -61,8 +61,32 @@ impl English {
         list.truncate(6);
         Ok(list)
     }
+    // Supplement the regional spelling lists with shared vocabulary and names
+    // from the offline grammar dictionary. Keep regional variants with SCOWL.
+    fn supplemental(word: &str) -> bool {
+        use harper_core::{Dictionary, FstDictionary};
+        static EXTRA: OnceLock<HashSet<&'static str>> = OnceLock::new();
+        let base = word
+            .strip_suffix("'s")
+            .or_else(|| word.strip_suffix("’s"))
+            .unwrap_or(word);
+        let extra = EXTRA.get_or_init(|| {
+            include_str!("../assets/proofing/supplement.txt")
+                .lines()
+                .collect()
+        });
+        if base.len() <= 128 && extra.contains(base.to_lowercase().as_str()) {
+            return true;
+        }
+        if base.len() < 3 || base.len() > 128 {
+            return false;
+        }
+        FstDictionary::curated()
+            .get_word_metadata_str(base)
+            .is_some_and(|m| m.dialects.is_empty())
+    }
     pub(crate) fn correctly_spelled(self, word: &str) -> bool {
-        self.dictionary().is_ok_and(|d| d.check(word))
+        self.dictionary().is_ok_and(|d| d.check(word)) || Self::supplemental(word)
     }
     pub fn check(self, doc: &Document, ignored: &[String]) -> Result<Vec<Issue>, String> {
         check_document(doc, ignored, self, true, &|| false)
@@ -163,6 +187,7 @@ fn check_document(
                 && !prefix
                 && !normal.chars().any(char::is_numeric)
                 && !dictionary.check(&normal)
+                && !English::supplemental(&normal)
             {
                 let suggestions = cache.entry(normal.clone()).or_insert_with(|| {
                     let mut list = vec![];
@@ -381,6 +406,61 @@ mod tests {
         doc.blocks = vec![Block::Paragraph(linked)];
         assert!(markers(&doc, &[]).unwrap().is_empty());
     }
+    #[test]
+    fn extended_vocabulary() {
+        let words = "Rebecca Rebekah Georgette Georgina Georgia Bethany Annabelle Annabel Isobel Isabelle Isabella
+Eloise Eloïse Evangeline Evie Genevieve Geneviève Madeleine Madeline Maeve Siobhan Siobhán
+Sinead Sinéad Saoirse Niamh Aoife Aisling Cillian Eoin Declan Ronan Rhys Rhiannon Imogen
+Matilda Harriet Florence Amelia Charlotte Olivia Grace Chloe Chloë Zoë Zoe Mia Ava Isla Freya
+Willow Poppy Aria Athena Aurora Elodie Élodie Daphne Penelope Beatrice Beatrix Delilah Ophelia
+Cordelia Adeline Adelaide Evelyn Eleanor Eliza Lila Lilah Layla Hazel Scarlett Violet Iris
+Margot Audrey Clara Esme Esmé Anya Natalia Anastasia Luca Lucas Liam Noah Oliver Theodore Theo
+Archie Henry Elijah Jasper Finn Felix Asher Ezra Elias Sebastian Gabriel Julian Dominic
+Nathaniel Benjamin Xavier Alexander Zachary Zachariah Aaliyah Amira Leila Fatima Yusuf Mohammed
+Muhammad Aisha Priya Anjali Rohan Arjun Mei Hiroshi Akira Yuki georgette chiffon organza
+organdy taffeta tulle charmeuse habotai dupioni shantung brocade damask jacquard bouclé boucle
+chenille muslin calico poplin lawn voile batiste chambray seersucker corduroy velveteen
+gabardine crepe crêpe sateen satin twill herringbone houndstooth gingham broderie anglaise
+guipure macramé appliqué applique embroidery needlepoint haberdashery millinery corsetry
+smocking ruching shirring pintuck pintucks godet godets gusset gussets interfacing overlocker
+overlock serger topstitch topstitching backstitch seamstress dressmaker dressmaking underlining
+bodice petticoat crinoline bias waistband buttonhole buttonholes selvedge selvage scalloping
+scalloped quilting whipstitch slipstitch lockstitch unpicker seamwork seamline bobbin bobbins
+presser elastane lyocell viscose cashmere mohair alpaca merino foreshadowing backstory
+worldbuilding protagonist antagonist deuteragonist antihero antiheroine narrator omniscient
+epilogue prologue denouement dénouement bildungsroman novella subtext soliloquy monologue
+metonymy synecdoche hyperbole alliteration enjambment caesura allegory anaphora onomatopoeia
+juxtaposition exposition flashback subplot cliffhanger cliffhangers trope tropes metafiction
+dystopian dystopia steampunk cyberpunk romantasy fantasy fanfiction manuscript typesetting
+copyediting proofreading ellipsis ellipses dialogue punctuation pseudonym eponym prose
+thesaurus oxymoron petrichor susurrus liminal ethereal ephemeral iridescent incandescent
+effervescent efflorescence diaphanous mellifluous ineffable serendipity melancholy wistful
+nostalgia verdant cerulean vermilion chartreuse mauve lilac umber alabaster filigree gossamer
+chiaroscuro silhouette cobblestone balustrade architrave portico mezzanine vestibule alcove
+clerestory crenellated parapet battlement gargoyle apothecary alchemist grimoire runes sigil
+sigils fae faerie faeries revenant necromancer sorceress spellcaster spellbook enchantress
+shapeshifter werewolf lycanthrope Hobart Tasmania Launceston Devonport Burnie Huon Derwent
+Tamar Bruny Freycinet Bicheno Strahan Ulverstone Wynyard Deloraine Queenstown Tasmanian
+Tasmanians Melbourne Brisbane Canberra Sydney Perth Darwin Geelong Wollongong Newcastle
+Ballarat Bendigo Cairns Toowoomba koala wombat quokka echidna kookaburra platypus wallaby
+cockatoo lorikeet banksia eucalyptus wattle bottlebrush waratah a.m. p.m. A.M. P.M. e.g. i.e.
+Ph.D. B.A. M.A. M.D. B.Sc. M.Sc. U.S. U.K. U.S.A. A.D. B.C. B.C.E. C.E. etc. Dr. Mrs. Ms. Prof.
+Jr. Sr. Ltd. Pty. Inc. approx. dept. est. vs. Rebecca’s Siobhán’s overlockers grimoires";
+        let mut doc = Document::new("Vocabulary");
+        doc.blocks = vec![Block::Paragraph(Paragraph::from_text(words))];
+        for language in [English::Australian, English::British, English::American] {
+            let issues = markers_cancellable(&doc, &[], language, &|| false).unwrap();
+            assert!(issues.iter().all(|i| i.grammar), "{language:?} {issues:?}");
+            for typo in ["teh", "recieve", "georjette", "Rebeccca", "petrichorr"] {
+                assert!(!language.correctly_spelled(typo), "{language:?} {typo}");
+            }
+            assert_eq!(
+                language.correctly_spelled("ochre"),
+                language != English::American
+            );
+        }
+    }
+
     #[test]
     fn offline_spelling_grammar_unicode_table_replacement_and_undo() {
         let mut doc = Document::new("Proofing");
